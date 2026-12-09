@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.9b1
+
+- Port lifetime history from 30 days before the first purchase, with local market/FX archiving, daily backfill and no five-year cap.
+- Add transaction-dated valuations, cost basis, BUY/SELL markers, daily TWR, annualized XIRR, benchmark overlays and explicit missing-data warnings.
+- Keep the Indications model and its validated adjusted-price and risk histories independent of the portfolio archive.
+- Preserve the validated branch-based update entity and refresh the browser asset revision.
+
 ## Unreleased
 
 - Close the second audit's ownership gaps with strict transaction evidence, explicit identity uncertainty and final per-candidate ownership checks.

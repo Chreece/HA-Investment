@@ -230,3 +230,9 @@ This is a private hobby project maintained in my free time and provided independ
 If you enjoy the project and would like to send me a voluntary personal thank-you, you can use **[Ko-fi](https://ko-fi.com/chreece)**.
 
 Contributions are completely optional and do **not** buy or guarantee features, support, development work, early access, priority, or any other service. This is not a charitable donation and no donation receipt is issued.
+
+### Historical coverage and investment returns
+
+The **Since first purchase** range begins 30 days before the earliest recorded purchase, without a five-year limit. Historical public market/FX observations are retained in a dedicated local HA Store (`investment.market_history`), refreshed daily, and are not written to Recorder. Existing positions are backfilled after startup. Provider history limits and missing observations are explicitly reported; the integration cannot reconstruct quotes that a provider never supplied. Date-only trades are applied on the recorded UTC calendar day, not the HA entry time. TWR is a daily approximation (inflows at the start, withdrawals at the end), and XIRR is annualized using the actual dated cash flows. Benchmark comparisons are base-currency price returns, not dividend-adjusted total returns. Unrecorded dividends, splits and corporate actions cannot be reconstructed automatically. Legacy imported purchase dates must be corrected against original statements.
+
+The Indications scoring/risk feeds remain separate from this portfolio market-price archive. The source updater continues to follow the validated `indications` branch.

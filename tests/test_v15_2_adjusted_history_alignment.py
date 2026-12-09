@@ -74,15 +74,30 @@ def test_crypto_remains_corporate_action_neutral():
     assert "points = await self._history(holding, period)" in body
     assert "corporate_action_neutral_crypto" in body
 
-def test_generic_charts_keep_original_history_path():
+def test_generic_charts_use_separate_unadjusted_portfolio_history_path():
     manager = text("manager.py")
     scope_start = manager.index("    async def async_scope_history(")
-    assert "points = await self._history(holding, period)" in manager[scope_start:]
+    scope = manager[scope_start:manager.index("    @staticmethod", scope_start)]
+    assert "native = await self._portfolio_history(holding, period)" in scope
+    assert "self._portfolio_convert_history(" in scope
+    assert "self._validated_indication_history(" not in scope
     generic_start = manager.index("    async def _history(")
     generic_end = manager.index("\n    async def _validated_indication_history(", generic_start)
     generic = manager[generic_start:generic_end]
     assert "provider.async_history(" in generic
     assert "self.stooq.async_history(" in generic
+    assert '"history_source_identity_v1"' in generic
+    portfolio_start = manager.index("    async def _fetch_portfolio_history(")
+    portfolio_end = manager.index("\n    async def async_scope_history(", portfolio_start)
+    portfolio = manager[portfolio_start:portfolio_end]
+    assert '"portfolio_market_history"' in portfolio
+    assert '"5y_portfolio"' in portfolio
+    assert "provider.async_history(" in portfolio
+    assert "self.stooq.async_history(" in portfolio
+    assert "async_adjusted_history(" not in portfolio
+    assert "_validated_indication_history(" not in portfolio
+    assert "self._archive_store.async_save" in portfolio
+
 
 def test_quote_and_current_price_are_unchanged():
     body = indication_body()
