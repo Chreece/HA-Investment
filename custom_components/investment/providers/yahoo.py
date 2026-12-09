@@ -114,7 +114,8 @@ _PERIOD = {
     "1m": ("1mo", "1d", 31 * 24 * 3600),
     "3m": ("3mo", "1d", 93 * 24 * 3600),
     "1y": ("1y", "1d", 370 * 24 * 3600),
-    "5y": ("5y", "1wk", 5 * 370 * 24 * 3600),
+    "5y": ("5y", "1d", 5 * 370 * 24 * 3600),
+    "all": ("max", "1d", 0),
 }
 
 
@@ -505,7 +506,7 @@ class YahooProvider(MarketProvider):
         result = await self._chart(provider_id, range_, interval)
         timestamps = result.get("timestamp") or []
         closes = (((result.get("indicators") or {}).get("quote") or [{}])[0].get("close") or [])
-        cutoff = int(time.time()) - horizon
+        cutoff = int(time.time()) - horizon if horizon else 0
         points = [
             HistoryPoint(int(ts), float(value))
             for ts, value in zip(timestamps, closes, strict=False)

@@ -29,7 +29,7 @@ DEFAULT_ALPHA_VANTAGE_ENTITLEMENT = "default"
 ALPHA_VANTAGE_ENTITLEMENTS = ("default", "realtime", "delayed")
 DEFAULT_INCOGNITO_REVEAL_SECONDS = 5
 MAX_INCOGNITO_REVEAL_SECONDS = 300
-SUPPORTED_PERIODS = ("1d", "7d", "1m", "3m", "1y", "5y")
+SUPPORTED_PERIODS = ("1d", "7d", "1m", "3m", "1y", "5y", "all")
 CATEGORIES = ("crypto", "etf", "stock", "fund", "index", "commodity", "fx", "other")
 TRANSACTION_COST_TYPES = ("platform", "bank", "exchange", "tax", "other")
 

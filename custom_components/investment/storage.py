@@ -241,6 +241,13 @@ class InvestmentStore:
         async with self._lock:
             return deepcopy(self._ensure_user(user_id))
 
+    async def async_history_assets(self) -> list[tuple[dict[str, Any], str]]:
+        """Return private copies for internal archive maintenance, never for a client."""
+        async with self._lock:
+            return [(deepcopy(h), str(u.get("base_currency") or DEFAULT_BASE_CURRENCY))
+                    for u in self._data.get("users", {}).values()
+                    for h in u.get("holdings", []) if h.get("provider") and h.get("provider_id")]
+
     async def async_set_category_expense(
         self, user_id: str, category: str, amount: float | None
     ) -> dict[str, Any]:

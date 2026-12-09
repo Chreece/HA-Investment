@@ -27,6 +27,7 @@ _PERIOD = {
     "3m": ("TIME_SERIES_DAILY", None, 93 * 24 * 3600),
     "1y": ("TIME_SERIES_DAILY", None, 370 * 24 * 3600),
     "5y": ("TIME_SERIES_WEEKLY", None, 5 * 370 * 24 * 3600),
+    "all": ("TIME_SERIES_WEEKLY", None, 0),
 }
 
 
@@ -165,7 +166,7 @@ class AlphaVantageProvider(MarketProvider):
         key = _series_key(data)
         if not key or not isinstance(data.get(key), dict):
             raise ProviderError(f"No Alpha Vantage history for {symbol}")
-        cutoff = int(time.time()) - horizon
+        cutoff = int(time.time()) - horizon if horizon else 0
         points: list[HistoryPoint] = []
         for stamp, row in data[key].items():
             if not isinstance(row, dict):

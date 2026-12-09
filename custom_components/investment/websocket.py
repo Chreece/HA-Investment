@@ -445,13 +445,14 @@ async def ws_preferences(hass: HomeAssistant, connection, msg: dict[str, Any]) -
         vol.Required("scope"): vol.In(["holding", "category", "portfolio"]),
         vol.Optional("scope_id"): vol.Any(None, str),
         vol.Required("period"): vol.In(SUPPORTED_PERIODS),
+        vol.Optional("benchmark"): vol.In(["SPY", "VT", "QQQ", "AGG"]),
     }
 )
 @websocket_api.async_response
 async def ws_history(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     try:
         result = await _manager(hass).async_scope_history(
-            _user_id(connection), msg["scope"], msg.get("scope_id"), msg["period"]
+            _user_id(connection), msg["scope"], msg.get("scope_id"), msg["period"], msg.get("benchmark")
         )
         connection.send_result(msg["id"], result)
     except Exception as err:

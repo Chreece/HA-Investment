@@ -101,10 +101,11 @@ class FrankfurterProvider(MarketProvider):
     async def async_history(self, provider_id: str, period: str) -> Sequence[HistoryPoint]:
         base, quote = provider_id.upper().split("/", 1)
         days = _HORIZON_DAYS.get(period, 35)
-        start = date.today() - timedelta(days=days)
+        start = date(1948, 1, 1) if period == "all" else date.today() - timedelta(days=days)
         params = {"base": base, "quotes": quote, "from": start.isoformat()}
-        if period in {"1y", "5y"}:
-            params["group"] = "week" if period == "1y" else "month"
+        if period == "1y":
+            # Keep actual daily FX observations; do not use monthly averages.
+            pass
         rows = await self._get("rates", **params)
         points: list[HistoryPoint] = []
         if isinstance(rows, list):

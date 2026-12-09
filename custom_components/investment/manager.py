@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import time
+from datetime import timedelta
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any
@@ -14,6 +15,8 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .accounting import derive_asset_quantities, derive_purchase_principal, derive_purchase_settlement
@@ -53,6 +56,8 @@ from .ledger import (
     validate_transaction_date,
 )
 from .models import HistoryPoint, Quote
+from .historical import (BENCHMARKS, DAY, accounting_series, day_start, effective_date,
+                         earliest_purchase, history_start, observations, performance, reconstruct)
 from .providers import (
     AlphaVantageProvider,
     FrankfurterProvider,
@@ -148,9 +153,18 @@ class InvestmentManager:
         }
         self._cache = TTLCache()
         self._network_sem = asyncio.Semaphore(6)
+        self._archive_store = Store(hass, 1, "investment.market_history")
+        self._archive: dict[str, Any] = {}
+        self._archive_locks: dict[str, asyncio.Lock] = {}
+        self._archive_save_lock = asyncio.Lock()
+        self._archive_refresh_lock = asyncio.Lock()
 
     async def async_initialize(self) -> None:
         await self.store.async_load()
+        self._archive = await self._archive_store.async_load() or {}
+        if self.entry is not None:
+            self.entry.async_on_unload(async_track_time_interval(self.hass, self._refresh_archives, timedelta(days=1)))
+            self.entry.async_create_background_task(self.hass, self._refresh_archives(), "investment-history-backfill")
 
     @staticmethod
     def _validated_transaction_date(raw: str | None) -> str | None:
@@ -1988,7 +2002,7 @@ class InvestmentManager:
         return str(asset.get("provider") or ""), str(asset.get("provider_id") or "")
 
 
-    async def _history(self, holding: dict[str, Any], period: str) -> list[HistoryPoint]:
+    async def _fetch_history(self, holding: dict[str, Any], period: str) -> list[HistoryPoint]:
         key = ("history", holding["provider"], holding["provider_id"], period)
         cached = self._cache.get(key, DEFAULT_HISTORY_CACHE_SECONDS)
         if cached is not None:
@@ -2003,6 +2017,18 @@ class InvestmentManager:
             try:
                 async with self._network_sem:
                     points = list(await provider.async_history(holding["provider_id"], period))
+                if provider_name == "kraken" and period == "all":
+                    symbol = str(holding.get("symbol") or "")
+                    if "/" in symbol:
+                        a, b = symbol.split("/", 1)
+                        a = {"XBT": "BTC", "XDG": "DOGE"}.get(a, a)
+                        try:
+                            async with self._network_sem:
+                                candidate = list(await self.yahoo.async_history(f"{a}-{b}", "all"))
+                            if candidate and min(p.ts for p in candidate) <= min(p.ts for p in points):
+                                points = candidate
+                        except Exception:
+                            pass
             except Exception as first_err:
                 if provider_name == "yahoo":
                     async with self._network_sem:
@@ -2041,6 +2067,70 @@ class InvestmentManager:
             except Exception:
                 raise ProviderError(str(first_err)) from first_err
 
+    async def _history(self, holding: dict[str, Any], period: str) -> list[HistoryPoint]:
+        if period not in {"all", "5y"}:
+            try:
+                return await self._fetch_history(holding, period)
+            except Exception:
+                # Archived daily data can safely serve daily ranges, not intraday bars.
+                if period in {"1d", "7d"}:
+                    raise
+                key = json.dumps([holding["provider"], holding["provider_id"]])
+                saved = self._archive.get(key, {}).get("points", [])
+                if not saved:
+                    raise
+                return [HistoryPoint(**p) for p in saved]
+        key = json.dumps([holding["provider"], holding["provider_id"]])
+        lock = self._archive_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            entry = self._archive.get(key, {})
+            old = [HistoryPoint(**p) for p in entry.get("points", [])]
+            now = int(time.time())
+            # Full backfill initially and periodically in case a provider extends
+            # its coverage; incremental refresh keeps existing history forever.
+            full = not old or now - int(entry.get("full_at", 0)) > 30*DAY
+            if old and now - int(entry.get("updated_at", 0)) < DAY:
+                return old
+            try:
+                fresh = await self._fetch_history(holding, "all" if full else "1m")
+                if not fresh:
+                    raise ProviderError("No market history")
+            except Exception:
+                if old:
+                    return old
+                raise
+            # Deduplicate daily observations by trading date. Do not mix weekly
+            # aggregates and daily bars at identical timestamps.
+            merged = {day_start(p.ts): p for p in old}
+            merged.update({day_start(p.ts): p for p in fresh if math.isfinite(p.value) and p.value > 0})
+            points = sorted(merged.values(), key=lambda p:p.ts)
+            self._archive[key] = {"points":[p.as_dict() for p in points],
+                                  "updated_at":now, "full_at":now if full else entry.get("full_at",0)}
+            async with self._archive_save_lock:
+                await self._archive_store.async_save(deepcopy(self._archive))
+            return points
+
+    async def _refresh_archives(self, _now=None) -> None:
+        """Daily background archive refresh, independent of dashboard access."""
+        if self._archive_refresh_lock.locked():
+            return
+        async with self._archive_refresh_lock:
+            assets = await self.store.async_history_assets()
+            unique = {(h["provider"], h["provider_id"]): (h, base) for h, base in assets}
+            # Refresh sequentially to avoid provider bursts and HA load spikes.
+            for holding, base in unique.values():
+                try:
+                    await self._history(holding, "all")
+                    quote = await self._quote(holding)
+                    for target in {b for h,b in assets if h["provider"] == holding["provider"] and h["provider_id"] == holding["provider_id"]}:
+                        source, _ = self._normalize_currency(quote.currency)
+                        dest, _ = self._normalize_currency(target)
+                        if source != dest:
+                            await self._history({"provider":"frankfurter","provider_id":f"{source}/{dest}"}, "all")
+                except Exception as err:
+                    _LOGGER.debug("History archive refresh incomplete for %s: %s", holding.get("symbol"), err)
+            self._cache.clear_prefix(("scope_history",))
+
     async def _convert_history(
         self, points: list[HistoryPoint], currency: str, base: str, period: str
     ) -> list[HistoryPoint]:
@@ -2049,7 +2139,7 @@ class InvestmentManager:
         if norm_currency == norm_base:
             return [HistoryPoint(p.ts, p.value * scale) for p in points]
         try:
-            fx_points = list(await self.frankfurter.async_history(f"{norm_currency}/{norm_base}", period))
+            fx_points = await self._history({"provider": "frankfurter", "provider_id": f"{norm_currency}/{norm_base}"}, period)
         except Exception as err:
             # Never paint a historical foreign-currency chart using today's FX.
             # If the historical series is unavailable, let this holding's trend
@@ -2058,94 +2148,105 @@ class InvestmentManager:
         fx_points.sort(key=lambda x: x.ts)
         out: list[HistoryPoint] = []
         idx = 0
-        last_rate = fx_points[0].value if fx_points else 1.0
+        last_rate = None
+        last_ts = None
         for point in sorted(points, key=lambda x: x.ts):
             while idx < len(fx_points) and fx_points[idx].ts <= point.ts:
                 last_rate = fx_points[idx].value
+                last_ts = fx_points[idx].ts
                 idx += 1
-            out.append(HistoryPoint(point.ts, point.value * last_rate * scale))
+            if last_rate is not None and last_ts is not None and point.ts-last_ts <= 10*DAY:
+                out.append(HistoryPoint(point.ts, point.value * last_rate * scale))
         return out
 
     async def async_scope_history(
-        self, user_id: str, scope: str, scope_id: str | None, period: str
+        self, user_id: str, scope: str, scope_id: str | None, period: str,
+        benchmark: str | None = None,
     ) -> dict[str, Any]:
-        key = ("scope_history", user_id, scope, scope_id or "", period)
+        if benchmark and benchmark not in BENCHMARKS:
+            raise ValueError("Unsupported benchmark")
+        key = ("scope_history", user_id, scope, scope_id or "", period, benchmark or "")
         cached = self._cache.get(key, DEFAULT_HISTORY_CACHE_SECONDS)
         if cached is not None:
             return cached
         user = await self.store.async_user(user_id)
         base = user.get("base_currency", "EUR")
-        all_holdings = user.get("holdings", [])
+        holdings = user.get("holdings", [])
         if scope == "holding":
-            holdings = [h for h in all_holdings if h["id"] == scope_id]
+            holdings = [h for h in holdings if h["id"] == scope_id]
         elif scope == "category":
-            holdings = [h for h in all_holdings if h.get("category") == scope_id]
-        elif scope == "portfolio":
-            holdings = all_holdings
-        else:
+            holdings = [h for h in holdings if h.get("category") == scope_id]
+        elif scope != "portfolio":
             raise ValueError("Invalid scope")
+        now = int(time.time())
+        start = history_start(holdings, period, now)
+        daily = period not in {"1d", "7d"}
         if not holdings:
-            return {"period": period, "scope": scope, "scope_id": scope_id, "currency": base, "points": []}
-
-        async def series_for(holding: dict[str, Any]) -> list[HistoryPoint]:
-            points = await self._history(holding, period)
-            quote = await self._quote(holding)
-            converted = await self._convert_history(points, quote.currency, base, period)
-            transactions = holding.get("transactions") or []
-            if not transactions:
-                quantity = float(holding.get("quantity") or 0)
-                return [HistoryPoint(p.ts, p.value * quantity) for p in converted]
-            return [
-                HistoryPoint(p.ts, p.value * quantity_at(transactions, p.ts))
-                for p in converted
-            ]
-
-        series = await asyncio.gather(*(series_for(h) for h in holdings), return_exceptions=True)
-        valid = [s for s in series if isinstance(s, list) and s]
-        if not valid:
-            result = {"period": period, "scope": scope, "scope_id": scope_id, "currency": base, "points": []}
-            self._cache.set(key, result)
-            return result
-        if len(valid) == 1:
-            points = valid[0]
-        else:
-            points = self._aggregate_series(valid, period)
-        result = {
-            "period": period,
-            "scope": scope,
-            "scope_id": scope_id,
-            "currency": base,
-            "points": [p.as_dict() for p in points],
-        }
-        self._cache.set(key, result)
+            return {"period":period,"scope":scope,"scope_id":scope_id,"currency":base,"points":[]}
+        async def series_for(holding):
+            raw = holding.get("transactions") or []
+            rows = [{**t, "quantity":personal_quantity(t)} for t in raw]
+            ledger_ok = True
+            try:
+                rows = (await self._ledger_in_currency(holding, base)).rows
+            except Exception:
+                ledger_ok = False
+            prices = []
+            error = None
+            try:
+                quote = await self._quote(holding)
+                native = await self._history(holding, period)
+                converted = await self._convert_history(native, quote.currency, base, period)
+                prices = observations(converted, daily=daily, now=now)
+                # Reconcile the endpoint with the live valuation when available.
+                fx = await self._fx_rate(quote.currency, base)
+                current = quote.price * fx
+                if current > 0 and math.isfinite(current) and (not quote.market_time or now-quote.market_time <= 10*DAY):
+                    prices = [p for p in prices if p.ts < now] + [HistoryPoint(now,current)]
+            except Exception as err:
+                error = str(err)
+            return rows, prices, ledger_ok, error
+        data = await asyncio.gather(*(series_for(h) for h in holdings))
+        # Include one preceding day for cash-flow-adjusted return calculation.
+        reconstructed, gaps = reconstruct([(r,p) for r,p,_,_ in data],start-DAY,now,daily=daily)
+        points = [p for p in reconstructed if p.ts >= start]
+        rows = [r for rs,_,_,_ in data for r in rs]
+        coverage = []
+        for h,(rs,ps,ok,error) in zip(holdings,data):
+            first = earliest_purchase([h])
+            first_price = min((p.ts for p in ps),default=None)
+            coverage.append({"holding_id":h["id"],"first_purchase":first,"first_price":first_price,
+                             "last_price":max((p.ts for p in ps),default=None),
+                             "complete":bool(ps) and not error and (first is None or first_price <= max(first,start)+DAY),
+                             "ledger_complete":ok})
+        ledger_ok=all(ok for _,_,ok,_ in data)
+        # Missing market points and unknown cost/proceeds must not produce a
+        # misleading performance percentage. For short intraday windows the
+        # date-only ledger cannot establish exact execution times.
+        complete=not gaps and all(c["complete"] for c in coverage)
+        stats=performance(reconstructed,rows,start,complete=complete and ledger_ok and daily)
+        metrics=accounting_series(points,rows) if ledger_ok else {}
+        metrics["price"]=[p.as_dict() for p in data[0][1] if p.ts>=start] if scope=="holding" else []
+        metrics["twr"]=stats["twr"]
+        benchmark_points=[]
+        if benchmark and stats["twr"]:
+            try:
+                b={"provider":"yahoo","provider_id":benchmark,"symbol":benchmark}
+                quote=await self._quote(b)
+                bp=await self._history(b, "all" if period=="all" else period)
+                bp=observations(await self._convert_history(bp,quote.currency,base,period),daily=True,now=now)
+                first=stats["twr"][0]["ts"]
+                initial=[p for p in bp if p.ts<=first]
+                if initial and first-initial[-1].ts<=10*DAY:
+                    initial_price=initial[-1].value
+                    benchmark_points=[{"ts":p.ts,"value":(p.value/initial_price-1)*100} for p in bp if p.ts>=first]
+            except Exception:
+                pass
+        result={"period":period,"scope":scope,"scope_id":scope_id,"currency":base,
+                "points":[p.as_dict() for p in points],"metrics":metrics,"start_ts":start,
+                "first_purchase":earliest_purchase(holdings),"coverage":coverage,"complete":complete,
+                "missing_points":gaps,"twr_pct":stats["twr_pct"],"xirr_pct":stats["xirr_pct"],
+                "benchmark":benchmark,"benchmark_points":benchmark_points,
+                "transaction_markers":[{"ts":effective_date(r),"type":r.get("type","buy")} for r in rows if effective_date(r)>=start]}
+        self._cache.set(key,result)
         return result
-
-    @staticmethod
-    def _aggregate_series(series: list[list[HistoryPoint]], period: str) -> list[HistoryPoint]:
-        bucket_seconds = {
-            "1d": 15 * 60,
-            "7d": 6 * 3600,
-            "1m": 24 * 3600,
-            "3m": 24 * 3600,
-            "1y": 7 * 24 * 3600,
-            "5y": 30 * 24 * 3600,
-        }.get(period, 24 * 3600)
-        bucketed: list[dict[int, float]] = []
-        all_buckets: set[int] = set()
-        for points in series:
-            mapping: dict[int, float] = {}
-            for point in points:
-                bucket = point.ts - (point.ts % bucket_seconds)
-                mapping[bucket] = point.value
-                all_buckets.add(bucket)
-            bucketed.append(mapping)
-        latest: list[float | None] = [None] * len(bucketed)
-        out: list[HistoryPoint] = []
-        for bucket in sorted(all_buckets):
-            for idx, mapping in enumerate(bucketed):
-                if bucket in mapping:
-                    latest[idx] = mapping[bucket]
-            values = [x for x in latest if x is not None and math.isfinite(x)]
-            if values:
-                out.append(HistoryPoint(bucket, sum(values)))
-        return out

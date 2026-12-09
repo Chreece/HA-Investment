@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from collections.abc import Sequence
 
 from .base import MarketProvider, ProviderError
@@ -35,7 +35,7 @@ class StooqProvider(MarketProvider):
             raise ProviderError("No safe Stooq mapping")
         days = _DAYS.get(period, 35)
         end = date.today()
-        start = end - timedelta(days=days)
+        start = date(1900, 1, 1) if period == "all" else end - timedelta(days=days)
         try:
             async with self.session.get(
                 "https://stooq.com/q/d/l/",
@@ -55,7 +55,7 @@ class StooqProvider(MarketProvider):
         for row in reader:
             if not row.get("Date") or not row.get("Close") or row["Close"] == "N/D":
                 continue
-            dt = datetime.strptime(row["Date"], "%Y-%m-%d")
+            dt = datetime.strptime(row["Date"], "%Y-%m-%d").replace(tzinfo=UTC)
             points.append(HistoryPoint(int(dt.timestamp()), float(row["Close"])))
         if not points:
             raise ProviderError(f"No Stooq history for {symbol}")

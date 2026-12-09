@@ -77,7 +77,7 @@ def test_quantity_and_realized_histories_are_exact_ledger_steps():
     assert 'state.quantity+=Math.max(0,qty)' in PANEL
     assert 'state.quantity=Math.max(0,state.quantity-Math.max(0,qty))' in PANEL
     assert 'if(metric==="quantity")return state.quantity;' in PANEL
-    assert 'if(metric==="realized")return state.realized;' in PANEL
+    assert 'if(metric==="realized")return state.realizedKnown?state.realized:null;' in PANEL
     assert 'quantity:[],realized:[]' in PANEL
     assert 'if(metric==="realized")return "divergenceStep";' in PANEL
 

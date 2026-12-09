@@ -32,6 +32,7 @@ _PERIOD = {
     "3m": ("1day", 110, 93 * 24 * 3600),
     "1y": ("1day", 380, 370 * 24 * 3600),
     "5y": ("1week", 280, 5 * 370 * 24 * 3600),
+    "all": ("1week", 5000, 0),
 }
 
 
@@ -194,7 +195,7 @@ class TwelveDataProvider(MarketProvider):
         if exchange:
             params["exchange"] = exchange
         data = await self._get_json("time_series", **params)
-        cutoff = int(time.time()) - horizon
+        cutoff = int(time.time()) - horizon if horizon else 0
         points: list[HistoryPoint] = []
         for row in data.get("values") or []:
             if not isinstance(row, dict) or row.get("close") in (None, ""):

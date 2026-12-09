@@ -522,7 +522,10 @@ const UI_LANGUAGES = [
   ["sk","Slovenčina"],["he","עברית"],["hi","हिन्दी"],["id","Bahasa Indonesia"]
 ];
 
-const PERIODS = ["1d","7d","1m","3m","1y","5y"];
+const PERIODS = ["1d","7d","1m","3m","1y","5y","all"];
+Object.assign(I18N.en,{sinceInception:"Since first purchase",historyIncomplete:"Incomplete market history — some dates or assets are unavailable.",dailyTwr:"Time-weighted return (daily)",annualizedXirr:"Annualized money-weighted return (XIRR)",benchmark:"Benchmark (price return)",noBenchmark:"None",historyCostBasis:"Cost basis",valueChange:"Value change (includes trades)",benchmarkUnavailable:"Benchmark history unavailable",returnMethod:"Daily approximation; date-only trades, contributions at start and withdrawals at end. Excludes unrecorded distributions."});
+Object.assign(I18N.de,{sinceInception:"Seit Erstkauf",historyIncomplete:"Unvollständige Kursdaten — einige Daten oder Anlagen fehlen.",dailyTwr:"Zeitgewichtete Rendite (täglich)",annualizedXirr:"Annualisierte kapitalgewichtete Rendite (XIRR)",benchmark:"Vergleich (Kursrendite)",noBenchmark:"Keiner",historyCostBasis:"Einstandskosten",valueChange:"Wertänderung (inkl. Käufe/Verkäufe)",benchmarkUnavailable:"Vergleichsdaten fehlen",returnMethod:"Tägliche Näherung; Einzahlungen zu Tagesbeginn, Auszahlungen am Tagesende. Nicht erfasste Ausschüttungen fehlen."});
+Object.assign(I18N.el,{sinceInception:"Από την πρώτη αγορά",historyIncomplete:"Ελλιπές ιστορικό τιμών — λείπουν ημερομηνίες ή επενδύσεις.",dailyTwr:"Χρονοσταθμισμένη απόδοση (ημερήσια)",annualizedXirr:"Ετησιοποιημένη χρηματοσταθμισμένη απόδοση (XIRR)",benchmark:"Δείκτης σύγκρισης (τιμή)",noBenchmark:"Κανένας",historyCostBasis:"Κόστος κτήσης",valueChange:"Μεταβολή αξίας (με συναλλαγές)",benchmarkUnavailable:"Μη διαθέσιμο ιστορικό δείκτη",returnMethod:"Ημερήσια προσέγγιση· εισροές στην αρχή, εκροές στο τέλος της ημέρας. Δεν περιλαμβάνει μη καταχωρισμένες διανομές."});
 const COMMON_CURRENCIES = ["EUR","USD","GBP","CHF","JPY","CNY","CAD","AUD","SEK","NOK","DKK","PLN","CZK","HUF","RON","BGN","TRY","KRW","INR","BRL","MXN","ZAR"];
 const ICONS = {crypto:"₿",etf:"▦",stock:"↗",fund:"◫",index:"∿",commodity:"◆",fx:"⇄",other:"•"};
 const AUTOMATION_ENTITY_OPTIONS = [["portfolio_value","entityPortfolioValue"],["today_change","entityTodayChange"],["today_change_percent","entityTodayChangePercent"],["invested_principal","entityInvestedPrincipal"],["current_cost_basis","entityCurrentCostBasis"],["other_costs","entityOtherCosts"],["asset_fees","entityAssetFees"],["total_pnl","entityTotalPnl"],["total_pnl_percent","entityTotalPnlPercent"],["holding_count","entityHoldingCount"]];
@@ -1896,16 +1899,16 @@ class InvestmentPanel extends HTMLElement {
         top=Math.max(8,rect.top-popHeight);
       }
     }
-    const allowedMetrics=["value","costBasis","invested","costs","assetFees","pnl"],preserved=this._trend&&this._trend.scope===scope&&(this._trend.id||null)===(id||null)?String(this._trend.metric||"value"):"value";
+    const allowedMetrics=["value","costBasis","invested","costs","assetFees","pnl","price","quantity","realized","unrealized","twr"],preserved=this._trend&&this._trend.scope===scope&&(this._trend.id||null)===(id||null)?String(this._trend.metric||"value"):"value";
     const metric=allowedMetrics.includes(String(requestedMetric||""))?String(requestedMetric):preserved;
     this._trend={scope,id,period,metric,loading:true,points:[],left,top,zoomStart:0,zoomEnd:null,hoverIndex:null};
     this._trendDrag=null;
     this.updateTrendUi();
     try{
-      const res=await this.call({type:"investment/history",scope,scope_id:id||undefined,period});
+      const res=await this.call({type:"investment/history",scope,scope_id:id||undefined,period,...(this._historyBenchmark?{benchmark:this._historyBenchmark}:{})});
       if(!this._trend || this._trend.scope!==scope || this._trend.id!==id || this._trend.period!==period) return;
       const points=(res.points||[]).filter(p=>Number.isFinite(Number(p?.ts))&&Number.isFinite(Number(p?.value))).sort((a,b)=>Number(a.ts)-Number(b.ts));
-      this._trend={...this._trend,loading:false,points,currency:res.currency,zoomStart:0,zoomEnd:Math.max(0,points.length-1),hoverIndex:null};
+      this._trend={...this._trend,loading:false,points,history:res,currency:res.currency,zoomStart:0,zoomEnd:Math.max(0,points.length-1),hoverIndex:null};
     }catch(e){if(this._trend&&this._trend.scope===scope&&this._trend.id===id&&this._trend.period===period)this._trend={...this._trend,loading:false,error:e?.message||String(e)};}
     this.updateTrendUi();
   }
@@ -1935,7 +1938,7 @@ class InvestmentPanel extends HTMLElement {
     for(const holding of this.trendScopeHoldings(tr)){
       for(const row of (holding?.ledger_rows||[])){
         const fallbackDate=Date.parse(String(row?.date||""));
-        const ts=Number(row?.sort_ts||row?.created_at||(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):0));
+        const ts=Number(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):(row?.sort_ts||row?.created_at||0));
         if(!Number.isFinite(ts)||ts<=0)continue;
         events.push({...row,sort_ts:ts,holding_id:holding.id});
       }
@@ -1943,13 +1946,14 @@ class InvestmentPanel extends HTMLElement {
     return events.sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||String(a.id||"").localeCompare(String(b.id||"")));
   }
   trendMetricLabel(metric=this._trend?.metric){
-    return metric==="costBasis"?this.t("currentCostBasis"):metric==="invested"?this.t("principalSpent"):metric==="costs"?this.t("otherCosts"):metric==="assetFees"?this.t("assetFees"):metric==="quantity"?this.t("currentUnits"):metric==="price"?this.t("price"):metric==="realized"?this.t("realizedPnl"):metric==="unrealized"?this.t("unrealizedPnl"):metric==="pnl"?this.t("totalPnl"):this.t("value");
+    return metric==="twr"?this.t("dailyTwr"):metric==="costBasis"?this.t("currentCostBasis"):metric==="invested"?this.t("principalSpent"):metric==="costs"?this.t("otherCosts"):metric==="assetFees"?this.t("assetFees"):metric==="quantity"?this.t("currentUnits"):metric==="price"?this.t("price"):metric==="realized"?this.t("realizedPnl"):metric==="unrealized"?this.t("unrealizedPnl"):metric==="pnl"?this.t("totalPnl"):this.t("value");
   }
   trendMetricKind(metric=this._trend?.metric){
     if(metric==="costs"||metric==="assetFees")return "events";
     if(metric==="realized")return "divergenceStep";
     if(metric==="costBasis"||metric==="invested"||metric==="quantity")return "step";
     if(metric==="pnl"||metric==="unrealized")return "divergence";
+    if(metric==="twr")return "divergence";
     return "area";
   }
   trendEventDeltas(points=[]){
@@ -1967,9 +1971,9 @@ class InvestmentPanel extends HTMLElement {
     return "accent";
   }
   trendSupportedMetrics(tr=this._trend){
-    const base=[["value",this.t("value")],["costBasis",this.t("currentCostBasis")],["invested",this.t("principalSpent")],["costs",this.t("otherCosts")],["assetFees",this.t("assetFees")],["pnl",this.t("totalPnl")]];
+    const base=[["value",this.t("value")],["costBasis",this.t("currentCostBasis")],["invested",this.t("principalSpent")],["costs",this.t("otherCosts")],["assetFees",this.t("assetFees")],["pnl",this.t("totalPnl")],["twr",this.t("dailyTwr")]];
     if(tr?.scope!=="holding")return base;
-    return [["value",this.t("value")],["price",this.t("price")],["quantity",this.t("currentUnits")],["costBasis",this.t("currentCostBasis")],["invested",this.t("principalSpent")],["costs",this.t("otherCosts")],["assetFees",this.t("assetFees")],["realized",this.t("realizedPnl")],["unrealized",this.t("unrealizedPnl")],["pnl",this.t("totalPnl")]];
+    return [["value",this.t("value")],["price",this.t("price")],["quantity",this.t("currentUnits")],["costBasis",this.t("currentCostBasis")],["invested",this.t("principalSpent")],["costs",this.t("otherCosts")],["assetFees",this.t("assetFees")],["realized",this.t("realizedPnl")],["unrealized",this.t("unrealizedPnl")],["pnl",this.t("totalPnl")],["twr",this.t("dailyTwr")]];
   }
   trendMetricUnit(tr=this._trend){
     if(String(tr?.metric||"")!=="quantity"||tr?.scope!=="holding")return "";
@@ -1981,6 +1985,7 @@ class InvestmentPanel extends HTMLElement {
     const metric=String(tr?.metric||"value");
     if(metric==="quantity"){const unit=this.trendMetricUnit(tr);return `${this.num(value)}${unit?` ${unit}`:""}`;}
     if(metric==="price")return this.price(value,tr?.currency);
+    if(metric==="twr")return this.pct(value);
     return this.money(value,tr?.currency);
   }
   trendMetricPercentMeaningful(metric=this._trend?.metric){
@@ -1994,10 +1999,11 @@ class InvestmentPanel extends HTMLElement {
     const latestMarket=Math.max(0,...(marketPoints||[]).map(point=>Number(point?.ts)||0));
     const latestEvent=Math.max(0,...(events||[]).map(row=>Number(row?.sort_ts)||0).filter(ts=>ts<=now));
     const end=Math.max(now,latestMarket,latestEvent);
-    return {start:Math.max(0,end-duration),end};
+    const firstEvent=Math.min(...(events||[]).map(r=>Number(r.sort_ts)).filter(Number.isFinite));
+    return {start:Math.max(0,period==="all"?(Number.isFinite(firstEvent)?firstEvent-30*86400:latestMarket||end-duration):end-duration),end};
   }
   newLedgerMetricState(){
-    return {invested:0,costs:0,assetFees:0,costBasis:0,realized:0,quantity:0,costKnown:true};
+    return {invested:0,costs:0,assetFees:0,costBasis:0,realized:0,quantity:0,costKnown:true,realizedKnown:true};
   }
   applyLedgerMetricEvent(state,row){
     const type=String(row?.type||"buy"),explicit=Number(row?.explicit_costs||0);
@@ -2005,16 +2011,16 @@ class InvestmentPanel extends HTMLElement {
     if(type==="buy"){
       const qty=Number(row?.quantity||0);if(Number.isFinite(qty))state.quantity+=Math.max(0,qty);
       const fee=Number(row?.asset_fee_value||0);if(Number.isFinite(fee)){state.assetFees+=Math.max(0,fee);state.costs+=Math.max(0,fee);}
-      const cash=Number(row?.cash_principal),embedded=Number(row?.embedded_asset_fee_cost||0);
+      const cash=row?.cash_principal==null?NaN:Number(row.cash_principal),embedded=Number(row?.embedded_asset_fee_cost||0);
       if(Number.isFinite(cash))state.invested+=Math.max(0,cash-(Number.isFinite(embedded)?Math.max(0,embedded):0));
-      const allIn=Number(row?.all_in_cost);
+      const allIn=row?.all_in_cost==null?NaN:Number(row.all_in_cost);
       if(Number.isFinite(allIn))state.costBasis+=Math.max(0,allIn);
       else if(Number.isFinite(cash))state.costBasis+=Math.max(0,cash)+(Number.isFinite(explicit)?Math.max(0,explicit):0);
       else state.costKnown=false;
     }else{
       const qty=Number(row?.quantity||0);if(Number.isFinite(qty))state.quantity=Math.max(0,state.quantity-Math.max(0,qty));
-      const allocated=Number(row?.allocated_cost_basis);if(Number.isFinite(allocated))state.costBasis=Math.max(0,state.costBasis-Math.max(0,allocated));else state.costKnown=false;
-      const rowRealized=Number(row?.realized_pnl);if(Number.isFinite(rowRealized))state.realized+=rowRealized;
+      const allocated=row?.allocated_cost_basis==null?NaN:Number(row.allocated_cost_basis);if(Number.isFinite(allocated))state.costBasis=Math.max(0,state.costBasis-Math.max(0,allocated));else state.costKnown=false;
+      const rowRealized=row?.realized_pnl==null?NaN:Number(row.realized_pnl);if(Number.isFinite(rowRealized))state.realized+=rowRealized;else state.realizedKnown=false;
     }
     return state;
   }
@@ -2024,7 +2030,7 @@ class InvestmentPanel extends HTMLElement {
     if(metric==="assetFees")return state.assetFees;
     if(metric==="costBasis")return state.costKnown?state.costBasis:null;
     if(metric==="quantity")return state.quantity;
-    if(metric==="realized")return state.realized;
+    if(metric==="realized")return state.realizedKnown?state.realized:null;
     return null;
   }
   ledgerMetricSeries(events=[],startTs=0,endTs=Math.floor(Date.now()/1000)){
@@ -2032,7 +2038,7 @@ class InvestmentPanel extends HTMLElement {
     const result={invested:[],costs:[],assetFees:[],costBasis:[],quantity:[],realized:[]};if(!sorted.length)return result;
     const state=this.newLedgerMetricState(),metrics=Object.keys(result);let index=0;
     while(index<sorted.length&&Number(sorted[index].sort_ts)<startTs)this.applyLedgerMetricEvent(state,sorted[index++]);
-    const push=ts=>{for(const metric of metrics){const value=this.ledgerMetricValue(state,metric);if(Number.isFinite(Number(value)))result[metric].push({ts:Number(ts),value:Number(value)});}};
+    const push=ts=>{for(const metric of metrics){const value=this.ledgerMetricValue(state,metric);if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))result[metric].push({ts:Number(ts),value:Number(value)});}};
     push(startTs);
     while(index<sorted.length&&Number(sorted[index].sort_ts)<=endTs){
       const ts=Number(sorted[index].sort_ts);
@@ -2054,6 +2060,7 @@ class InvestmentPanel extends HTMLElement {
   trendMetricPoints(tr=this._trend){
     const base=(tr?.points||[]).filter(point=>Number.isFinite(Number(point?.value))&&Number.isFinite(Number(point?.ts))).map(point=>({ts:Number(point.ts),value:Number(point.value)})).sort((a,b)=>a.ts-b.ts);
     const metric=String(tr?.metric||"value");if(metric==="value")return base;
+    if(tr?.history?.metrics&&Array.isArray(tr.history.metrics[metric])&&["price","pnl","unrealized","twr"].includes(metric))return tr.history.metrics[metric];
     const events=this.trendScopeLedgerEvents(tr),holdingOnly=["price","quantity","realized","unrealized"].includes(metric);
     if(holdingOnly&&tr?.scope!=="holding")return [];
     if(["invested","costs","assetFees","costBasis","quantity","realized"].includes(metric)){
@@ -2067,8 +2074,8 @@ class InvestmentPanel extends HTMLElement {
       let value=null;
       if(metric==="price")value=state.quantity>1e-12?point.value/state.quantity:null;
       else if(metric==="unrealized")value=state.costKnown?point.value-state.costBasis:null;
-      else if(metric==="pnl")value=state.costKnown?point.value-state.costBasis+state.realized:null;
-      if(Number.isFinite(Number(value)))out.push({ts:point.ts,value:Number(value)});
+      else if(metric==="pnl")value=state.costKnown&&state.realizedKnown?point.value-state.costBasis+state.realized:null;
+      if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))out.push({ts:point.ts,value:Number(value)});
     });
     return out;
   }
@@ -2133,6 +2140,9 @@ class InvestmentPanel extends HTMLElement {
     let min=Math.min(...plotValues),max=Math.max(...plotValues);
     if(kind==="events"){min=0;max=Math.max(0,max);}
     if(kind==="divergence"||kind==="divergenceStep"){min=Math.min(min,0);max=Math.max(max,0);}
+    const overlay=(metric==="value"?tr?.history?.metrics?.costBasis:metric==="twr"?tr?.history?.benchmark_points:[])||[];
+    const visibleOverlay=overlay.filter(p=>p.ts>=points[0].ts&&p.ts<=points.at(-1).ts&&p.value!=null&&Number.isFinite(Number(p.value)));
+    if(visibleOverlay.length){min=Math.min(min,...visibleOverlay.map(p=>p.value));max=Math.max(max,...visibleOverlay.map(p=>p.value));}
     const mid=(min+max)/2,span=max-min||1;
     const first=Number(points[0]?.value),last=Number(points[points.length-1]?.value);
     const change=first!==0&&Number.isFinite(first)&&Number.isFinite(last)?(last/first-1)*100:null;
@@ -2167,15 +2177,18 @@ class InvestmentPanel extends HTMLElement {
       }
       endMarker=`<circle class="trend-end-marker" cx="${raw.at(-1).x}" cy="${raw.at(-1).y}" r="3.7"/>`;
     }
+    const overlayLine=visibleOverlay.length>1?`<polyline points="${visibleOverlay.map(p=>`${padX+((p.ts-firstTs)/timeSpan)*(w-padX*2)},${h-padY-((p.value-min)/span)*(h-padY*2)}`).join(" ")}" fill="none" stroke="var(--secondary-text-color,#999)" stroke-width="1.8" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`:"";
+    const markerDays=new Map();for(const m of (tr?.history?.transaction_markers||[])){if(m.ts>=firstTs&&m.ts<=lastTs){const key=m.ts+":"+m.type;markerDays.set(key,m);}}
+    const markers=[...markerDays.values()].map(m=>{const x=padX+((m.ts-firstTs)/timeSpan)*(w-padX*2);return `<line x1="${x}" x2="${x}" y1="${padY}" y2="${h-padY}" stroke="${m.type==="sell"?"var(--error-color,#db4437)":"var(--success-color,#2eae67)"}" stroke-dasharray="2 4" opacity=".55"><title>${m.type==="sell"?"SELL":"BUY"} ${esc(this.trendDateLabel(m.ts,tr.period))}</title></line>`;}).join("");
     const zeroLine=(kind==="divergence"||kind==="divergenceStep")&&min<0&&max>0?`<line class="trend-zero-line" x1="${padX}" y1="${zeroY}" x2="${w-padX}" y2="${zeroY}"/>`:"";
     return `<div class="interactive-chart professional-history-chart ${seriesClass} ${kind}" data-trend-chart data-chart-kind="${kind}" data-chart-width="${w}" data-chart-height="${h}" data-chart-pad-x="${padX}" data-chart-pad-y="${padY}">
       ${this.trendPrivateValue("axis-high",this.trendMetricFormat(max,tr),"div",'class="trend-y-label top"')}${this.trendPrivateValue("axis-mid",this.trendMetricFormat(mid,tr),"div",'class="trend-y-label middle"')}${this.trendPrivateValue("axis-low",this.trendMetricFormat(min,tr),"div",'class="trend-y-label bottom"')}
       <svg class="spark history-spark ${seriesClass}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(this.trendMetricLabel(metric))}">
         <defs>${defs}</defs>
         <line class="trend-grid-line" x1="${padX}" y1="${padY}" x2="${w-padX}" y2="${padY}"/><line class="trend-grid-line" x1="${padX}" y1="${h/2}" x2="${w-padX}" y2="${h/2}"/><line class="trend-grid-line" x1="${padX}" y1="${h-padY}" x2="${w-padX}" y2="${h-padY}"/>${zeroLine}
-        ${chartBody}${endMarker}<line class="trend-crosshair" data-trend-crosshair x1="0" y1="${padY}" x2="0" y2="${h-padY}" visibility="hidden"/><circle class="trend-point" data-trend-point cx="0" cy="0" r="4.5" visibility="hidden"/>
+        ${chartBody}${overlayLine}${markers}${endMarker}<line class="trend-crosshair" data-trend-crosshair x1="0" y1="${padY}" x2="0" y2="${h-padY}" visibility="hidden"/><circle class="trend-point" data-trend-point cx="0" cy="0" r="4.5" visibility="hidden"/>
       </svg>
-      <div class="trend-x-labels"><span>${esc(firstDate)}</span><span>${esc(lastDate)}</span></div>
+      <div class="trend-x-labels"><span>${esc(firstDate)}</span><span>${esc(lastDate)}</span></div>${visibleOverlay.length?`<div class="trend-hint">- - ${esc(metric==="value"?this.t("historyCostBasis"):tr.history.benchmark||"")}</div>`:""}
       <div class="trend-tooltip" data-trend-tooltip hidden>${this.trendPrivateValue("tooltip-value","","strong","data-trend-tooltip-value")}${this.trendPrivateValue("tooltip-change","","span",'class="trend-tooltip-change" data-trend-tooltip-change',this.t("periodChange"))}<span data-trend-tooltip-time></span></div>
     </div>`;
   }
@@ -2192,7 +2205,7 @@ class InvestmentPanel extends HTMLElement {
     const zoomed=win.total>1&&(win.start>0||win.end<win.total-1),valueText=last!==null?this.trendMetricFormat(last,tr):"—";
     const formattedAbs=absChange!==null?this.trendMetricFormat(Math.abs(absChange),tr):"—";
     const changeText=absChange!==null?`${absChange>=0?"+":"−"}${formattedAbs}${this.trendMetricPercentMeaningful(metric)?` · ${this.pct(change)}`:""}`:"—";
-    const signedMetric=["pnl","realized","unrealized"].includes(metric);
+    const signedMetric=["pnl","realized","unrealized","twr"].includes(metric);
     const pillText=signedMetric?(last===null?"—":this.trendMetricFormat(last,tr)):kind==="events"?(absChange===null?"—":`${absChange>=0?"+":"−"}${formattedAbs}`):(change===null?"—":this.pct(change));
     const statsHtml=kind==="events"
       ?`<div class="history-stats event-stats"><span><small>${esc(this.t("historyStart"))}</small>${this.trendPrivateValue("start",this.trendMetricFormat(first,tr),"b","",this.t("historyStart"))}</span><span><small>${esc(this.t("historyPeriodTotal"))}</small>${this.trendPrivateValue("event-total",this.money(periodEventTotal,tr.currency),"b","",this.t("historyPeriodTotal"))}</span><span><small>${esc(this.t("historyLargestEvent"))}</small>${this.trendPrivateValue("event-largest",this.money(largestEvent,tr.currency),"b","",this.t("historyLargestEvent"))}</span><span><small>${esc(this.t("historyEvents"))}</small>${this.trendPrivateValue("event-count",this.num(eventCount,0),"b","",this.t("historyEvents"))}</span><span><small>${esc(this.t("historyEnd"))}</small>${this.trendPrivateValue("end",this.trendMetricFormat(last,tr),"b","",this.t("historyEnd"))}</span></div>`
@@ -2201,9 +2214,11 @@ class InvestmentPanel extends HTMLElement {
     return `<div class="trend-pop history-card ${this._trendPinned?"pinned":"preview"}" style="left:${tr.left}px;top:${tr.top}px" data-trend-pop>
       <div class="trend-head history-head"><div class="history-title"><strong>${esc(this.t("historicalAnalysis"))}</strong><small>${esc(scopeLabel)}${tr.currency?` · ${esc(tr.currency)}`:""}${latestTs?` · ${esc(this.t("historyUpdated"))} ${esc(this.trendUpdatedLabel(latestTs))}`:""}</small></div><div class="history-head-actions">${this.trendPrivateValue("change-pill",pillText,"span",`class="history-change-pill ${tone}"`,this.t("periodChange"))}<button class="trend-close" data-close-trend title="${esc(this.t("close"))}">×</button></div></div>
       <div class="trend-metrics" data-no-trend>${metrics.map(([key,label])=>`<button type="button" data-trend-metric="${key}" class="${metric===key?"active":""}">${esc(label)}</button>`).join("")}</div>
-      <div class="history-primary"><div><small>${esc(metricLabel)}</small>${this.trendPrivateValue("current",valueText,"strong",`class="${["pnl","realized","unrealized"].includes(metric)?tone:""}"`)}</div><div class="history-period-change ${tone}"><small>${esc(this.t("periodChange"))}</small>${this.trendPrivateValue("period-change",changeText,"strong","",this.t("periodChange"))}</div></div>
-      <div class="periods history-periods">${PERIODS.map(period=>`<button class="period ${period===tr.period?"active":""}" data-period="${period}">${period.toUpperCase()}</button>`).join("")}</div>
+      <div class="history-primary"><div><small>${esc(metricLabel)}</small>${this.trendPrivateValue("current",valueText,"strong",`class="${["pnl","realized","unrealized"].includes(metric)?tone:""}"`)}</div><div class="history-period-change ${tone}"><small>${esc(metric==="value"?this.t("valueChange"):this.t("periodChange"))}</small>${this.trendPrivateValue("period-change",changeText,"strong","",this.t("periodChange"))}</div></div>
+      <div class="periods history-periods">${PERIODS.map(period=>`<button class="period ${period===tr.period?"active":""}" data-period="${period}">${period==="all"?esc(this.t("sinceInception")):period.toUpperCase()}</button>`).join("")}</div>
       ${tr.loading?`<div class="chart-loading">${esc(this.t("loading"))}</div>`:tr.error?`<div class="chart-loading">${esc(this.t("error"))}</div>`:this.trendChart(pts,tr)}
+      ${!tr.loading&&tr.history?.complete===false?`<div class="trend-hint" role="status">${esc(this.t("historyIncomplete"))}</div>`:""}
+      ${!tr.loading&&tr.history?`<div class="history-stats"><span><small>${esc(this.t("dailyTwr"))}</small>${this.trendPrivateValue("twr-summary",tr.history.twr_pct==null?"—":this.pct(tr.history.twr_pct),"b")}</span><span><small>${esc(this.t("annualizedXirr"))}</small>${this.trendPrivateValue("xirr-summary",tr.history.xirr_pct==null?"—":this.pct(tr.history.xirr_pct),"b")}</span></div><div class="trend-hint">${esc(this.t("returnMethod"))}</div><label class="trend-hint" data-no-trend>${esc(this.t("benchmark"))} <select data-history-benchmark><option value="">${esc(this.t("noBenchmark"))}</option>${["SPY","VT","QQQ","AGG"].map(b=>`<option value="${b}" ${this._historyBenchmark===b?"selected":""}>${b}</option>`).join("")}</select></label>${tr.history.benchmark&&!tr.history.benchmark_points?.length?`<div class="trend-hint">${esc(this.t("benchmarkUnavailable"))}</div>`:""}`:""}
       ${!tr.loading&&!tr.error&&numeric.length?statsHtml:""}
       ${this._trendPinned&&!tr.loading&&!tr.error&&pts.length>=2?`<div class="trend-controls" data-no-trend><button type="button" data-zoom-out title="${esc(this.t("zoomOut"))}" aria-label="${esc(this.t("zoomOut"))}">−</button><button type="button" data-zoom-reset title="${esc(this.t("resetZoom"))}" aria-label="${esc(this.t("resetZoom"))}" ${zoomed?"":"disabled"}>↺</button><button type="button" data-zoom-in title="${esc(this.t("zoomIn"))}" aria-label="${esc(this.t("zoomIn"))}">+</button></div><div class="trend-hint">${esc(this.t("trendInteractionHint"))}</div>`:""}
     </div>`;
@@ -2296,7 +2311,7 @@ class InvestmentPanel extends HTMLElement {
     for(const holding of (this._portfolio?.holdings||[])){
       for(const row of (holding?.ledger_rows||[])){
         const fallbackDate=Date.parse(String(row?.date||""));
-        const ts=Number(row?.sort_ts||row?.created_at||(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):0));
+        const ts=Number(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):(row?.sort_ts||row?.created_at||0));
         if(!Number.isFinite(ts)||ts<=0)continue;
         events.push({...row,sort_ts:ts,holding_id:holding.id});
       }
@@ -2309,9 +2324,10 @@ class InvestmentPanel extends HTMLElement {
     const out={value:[...history],assetPrincipal:exact.invested,otherCosts:exact.costs,assetFees:exact.assetFees,costBasis:exact.costBasis,pnl:[]};
     const snapshots=this.ledgerStateAtMarketPoints(events,history);
     history.forEach((point,index)=>{
-      const state=snapshots[index],value=state?.costKnown?point.value-state.costBasis+state.realized:null;
-      if(Number.isFinite(Number(value)))out.pnl.push({ts:point.ts,value:Number(value)});
+      const state=snapshots[index],value=state?.costKnown&&state.realizedKnown?point.value-state.costBasis+state.realized:null;
+      if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))out.pnl.push({ts:point.ts,value:Number(value)});
     });
+    if(Array.isArray(this._dashboardHistory?.metrics?.pnl))out.pnl=this._dashboardHistory.metrics.pnl.slice();
     if(portfolio){
       const ts=Math.max(Math.floor(Date.now()/1000),Number(portfolio.updated_at)||0,(history.at(-1)?.ts||0)+1);
       const append=(key,value)=>{if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))out[key].push({ts,value:Number(value)});};
@@ -2861,6 +2877,7 @@ class InvestmentPanel extends HTMLElement {
       });
     }
     root.querySelector("[data-close-trend]")?.addEventListener("click",()=>this.closeTrend());
+    root.querySelectorAll("[data-history-benchmark]").forEach(select=>select.addEventListener("change",()=>{const tr=this._trend;if(!tr)return;this._historyBenchmark=select.value||null;const anchor=[...root.querySelectorAll(".trend-target")].find(el=>el.dataset.scope===tr.scope&&(el.dataset.scopeId||null)===(tr.id||null));this.loadTrend(tr.scope,tr.id,anchor,tr.period,null,tr.metric,true);}));
     root.querySelectorAll("[data-trend-metric]").forEach(button=>button.addEventListener("click",event=>{
       event.stopPropagation();const tr=this._trend,metric=String(button.dataset.trendMetric||"value");if(!tr||!this.trendSupportedMetrics(tr).some(([key])=>key===metric)||metric===tr.metric)return;
       tr.metric=metric;tr.hoverIndex=null;const series=this.trendMetricPoints(tr);tr.zoomStart=0;tr.zoomEnd=Math.max(0,series.length-1);this.updateTrendUi();
