@@ -9,7 +9,7 @@ import asyncio
 import math
 import time
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -163,6 +163,8 @@ _PERIOD = {
     "3m": ("3mo", "1d", 93 * 24 * 3600),
     "1y": ("1y", "1d", 370 * 24 * 3600),
     "5y": ("5y", "1wk", 5 * 370 * 24 * 3600),
+    "5y_portfolio": ("5y", "1d", 5 * 370 * 24 * 3600),
+    "all": ("max", "1d", 0),
     # Risk returns are aggregated from daily session closes after observed FX
     # conversion. Keep the existing weekly five-year signal feed separate.
     "5y_risk": ("5y", "1d", 5 * 370 * 24 * 3600),
@@ -694,6 +696,15 @@ class YahooProvider(MarketProvider):
             raise ProviderError(f"No Yahoo chart data for {symbol}")
         return result
 
+    @staticmethod
+    def _market_day(ts: int, meta: dict) -> int:
+        try:
+            timezone = ZoneInfo(str(meta.get("exchangeTimezoneName") or "UTC"))
+        except (ValueError, ZoneInfoNotFoundError):
+            timezone = UTC
+        day = datetime.fromtimestamp(ts, timezone).date()
+        return int(datetime(day.year,day.month,day.day,tzinfo=UTC).timestamp())
+
     async def async_quote(self, provider_id: str) -> Quote:
         result = await self._chart(provider_id, "5d", "1d")
         meta = result.get("meta", {})
@@ -714,14 +725,16 @@ class YahooProvider(MarketProvider):
         currency = str(meta.get("currency") or "").strip()
         if not currency:
             raise ProviderError(f"Yahoo quote currency missing for {provider_id}")
-        prev = meta.get("chartPreviousClose") or meta.get("previousClose")
-        if prev is None and len(usable) > 1:
-            prev = usable[-2][1]
+        prior = [(self._market_day(int(ts),meta), float(v)) for ts,v in zip(timestamps,closes)
+                 if v is not None and not isinstance(v,bool) and isinstance(ts,(int,float))
+                 and isinstance(market_time,(int,float)) and self._market_day(int(ts),meta) < self._market_day(int(market_time),meta)]
+        prev_ts, prev = prior[-1] if prior else (None, None)
         return Quote(
             price=float(price),
             currency=currency,
             previous_close=float(prev) if prev is not None else None,
             market_time=market_time,
+            previous_close_time=prev_ts,
             source=self.title,
             delayed=None,
             instrument_metadata={
@@ -801,7 +814,7 @@ class YahooProvider(MarketProvider):
                 (indicators.get("quote") or [{}])[0].get("close") or []
             )
 
-        cutoff = int(time.time()) - horizon
+        cutoff = int(time.time()) - horizon if horizon else float("-inf")
         strict_observations = adjusted or require_exact_symbol or daily_risk
         if strict_observations and len(timestamps) != len(values):
             raise ProviderError(f"Yahoo adjusted-history timestamp/value mismatch for {provider_id}")
@@ -826,7 +839,8 @@ class YahooProvider(MarketProvider):
                     except (OverflowError, OSError, ValueError) as err:
                         raise ProviderError(f"Invalid Yahoo daily risk history timestamp for {provider_id}") from err
                 points.append(HistoryPoint(
-                    ts if strict_observations else int(ts), float(value), session_date=session_date,
+                    self._market_day(int(ts),meta) if period in {"all","5y_portfolio"} and not daily_risk else (ts if strict_observations else int(ts)),
+                    float(value), session_date=session_date,
                 ))
         if not points:
             kind = "adjusted history" if adjusted else "history"

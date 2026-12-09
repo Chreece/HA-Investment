@@ -14,7 +14,7 @@ from ..models import HistoryPoint, Quote, SearchResult
 # and their UTC sessions before weekly aggregation. Kraken returns at most 720
 # OHLC rows regardless of `since`; 5y_risk requests a horizon, not a guarantee
 # of five years of coverage, and must never substitute weekly data to fill it.
-_INTERVAL = {"1d": 5, "7d": 30, "1m": 60, "3m": 240, "1y": 1440, "5y": 10080, "5y_risk": 1440}
+_INTERVAL = {"1d": 5, "7d": 30, "1m": 60, "3m": 240, "1y": 1440, "5y": 10080, "5y_risk": 1440, "5y_portfolio": 1440, "all": 10080}
 
 _HORIZON = {
     "1d": 86400,
@@ -24,6 +24,8 @@ _HORIZON = {
     "1y": 370 * 86400,
     "5y": 5 * 370 * 86400,
     "5y_risk": 5 * 370 * 86400,
+    "5y_portfolio": 5 * 370 * 86400,
+    "all": 100 * 366 * 86400,
 }
 
 
@@ -207,7 +209,7 @@ class KrakenProvider(MarketProvider):
     async def async_history(self, provider_id: str, period: str) -> Sequence[HistoryPoint]:
         interval = _INTERVAL.get(period, 60)
         horizon = _HORIZON.get(period, _HORIZON["1m"])
-        since = int(time.time()) - horizon
+        since = max(0, int(time.time()) - horizon)
         result = await self._get("OHLC", pair=provider_id, interval=interval, since=since)
         rows = result.get(provider_id) or []
         points = []
@@ -225,6 +227,10 @@ class KrakenProvider(MarketProvider):
                     session_date = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
                 except (OverflowError, OSError, ValueError) as err:
                     raise ProviderError(f"Invalid Kraken daily risk history timestamp for {provider_id}") from err
+            # Keep strict indication observations untouched. Portfolio archives
+            # use the candle close, not its opening timestamp.
+            if period in {"all", "5y_portfolio"}:
+                ts = min(int(ts)+interval*60-1, int(time.time()))
             points.append(HistoryPoint(ts, value, session_date=session_date))
         if not points:
             raise ProviderError(f"No Kraken history for {provider_id}")

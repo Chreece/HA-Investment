@@ -5,7 +5,7 @@ PANEL = (Path(__file__).resolve().parents[1] / "custom_components" / "investment
 
 def test_history_analysis_exposes_metric_specific_modes():
     assert "trendMetricPoints(tr=this._trend)" in PANEL
-    assert '["value","costBasis","invested","costs","assetFees","pnl"]' in PANEL
+    assert '["value","costBasis","invested","costs","assetFees","pnl","price","quantity","realized","unrealized","twr"]' in PANEL
     assert 'data-trend-metric="${key}"' in PANEL
     assert "trendMetricLabel(metric=this._trend?.metric)" in PANEL
 
@@ -77,7 +77,7 @@ def test_quantity_and_realized_histories_are_exact_ledger_steps():
     assert 'state.quantity+=Math.max(0,qty)' in PANEL
     assert 'state.quantity=Math.max(0,state.quantity-Math.max(0,qty))' in PANEL
     assert 'if(metric==="quantity")return state.quantity;' in PANEL
-    assert 'if(metric==="realized")return state.realized;' in PANEL
+    assert 'if(metric==="realized")return state.realizedKnown?state.realized:null;' in PANEL
     assert 'quantity:[],realized:[]' in PANEL
     assert 'if(metric==="realized")return "divergenceStep";' in PANEL
 

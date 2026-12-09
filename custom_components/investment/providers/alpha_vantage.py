@@ -28,6 +28,8 @@ _PERIOD = {
     "3m": ("TIME_SERIES_DAILY", None, 93 * 24 * 3600),
     "1y": ("TIME_SERIES_DAILY", None, 370 * 24 * 3600),
     "5y": ("TIME_SERIES_WEEKLY", None, 5 * 370 * 24 * 3600),
+    "5y_portfolio": ("TIME_SERIES_DAILY", None, 5 * 370 * 24 * 3600),
+    "all": ("TIME_SERIES_DAILY", None, 0),
 }
 
 
@@ -171,12 +173,12 @@ class AlphaVantageProvider(MarketProvider):
             params["interval"] = interval
             params["outputsize"] = "full"
         elif function == "TIME_SERIES_DAILY":
-            params["outputsize"] = "full" if period == "1y" else "compact"
+            params["outputsize"] = "full" if period in {"1y", "5y_portfolio", "all"} else "compact"
         data = await self._get_json(**params)
         key = _series_key(data)
         if not key or not isinstance(data.get(key), dict):
             raise ProviderError(f"No Alpha Vantage history for {symbol}")
-        cutoff = int(time.time()) - horizon
+        cutoff = int(time.time()) - horizon if horizon else float("-inf")
         points: list[HistoryPoint] = []
         for stamp, row in data[key].items():
             if not isinstance(row, dict):

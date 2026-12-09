@@ -30,6 +30,7 @@ class Quote:
     delayed: bool | None = None
     # Observed provider response fields, never copied from the candidate request.
     instrument_metadata: dict[str, Any] | None = None
+    previous_close_time: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

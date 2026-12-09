@@ -3,8 +3,8 @@ from __future__ import annotations
 
 DOMAIN = "investment"
 NAME = "HA Investment"
-VERSION = "0.4.0"
-PANEL_ASSET_REVISION = "0.4.0-r75"
+VERSION = "2026.12.9b1"
+PANEL_ASSET_REVISION = "2026.12.9b1-r76"
 PANEL_URL = "investment"
 PANEL_NAME = f"investment-panel-{PANEL_ASSET_REVISION.rsplit('-', 1)[-1]}"
 PANEL_TITLE = "Investments"
@@ -33,7 +33,7 @@ INDICATION_DISCLAIMER_VERSION = 2
 INDICATION_LEGAL_REGIONS = ("germany", "eu_eea", "uk", "switzerland", "us", "canada", "australia_nz", "other")
 INDICATION_WHOLE_UNIT_CATEGORIES = ("crypto", "etf", "stock", "fund", "index", "commodity", "fx", "other")
 DEFAULT_INDICATION_LEGAL_REGION = "other"
-SUPPORTED_PERIODS = ("1d", "7d", "1m", "3m", "1y", "5y")
+SUPPORTED_PERIODS = ("1d", "7d", "1m", "3m", "1y", "5y", "all")
 CATEGORIES = ("crypto", "etf", "stock", "fund", "index", "commodity", "fx", "other")
 TRANSACTION_COST_TYPES = ("platform", "bank", "exchange", "tax", "other")
 

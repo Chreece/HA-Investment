@@ -15,6 +15,7 @@ _HORIZON_DAYS = {
     "3m": 100,
     "1y": 380,
     "5y": 5 * 370,
+    "5y_portfolio": 5 * 370,
     # Internal portfolio-risk feed: V10's contract is weekly, so keep weekly FX
     # observations instead of the coarser 5-year chart grouping.
     "5y_risk": 5 * 370,
@@ -153,14 +154,16 @@ class FrankfurterProvider(MarketProvider):
         rate = float(data["rate"])
         history = sorted(await self.async_history(provider_id, "7d"), key=lambda point: point.ts)
         prev = history[-2].value if len(history) > 1 else None
-        return Quote(price=rate, currency=quote, previous_close=prev, source=self.title, delayed=True)
+        return Quote(price=rate, currency=quote, previous_close=prev, source=self.title, delayed=True,
+                     market_time=history[-1].ts if history else None,
+                     previous_close_time=history[-2].ts if len(history)>1 else None)
 
     async def async_history(
         self, provider_id: str, period: str, *, raw_daily: bool = False
     ) -> Sequence[HistoryPoint]:
         base, quote = provider_id.upper().split("/", 1)
         days = _HORIZON_DAYS.get(period, 35)
-        start = date.today() - timedelta(days=days)
+        start = date(1948, 1, 1) if period == "all" else date.today() - timedelta(days=days)
         params = {"base": base, "quotes": quote, "from": start.isoformat()}
         if not raw_daily and period in {"1y", "5y", "5y_risk"}:
             params["group"] = "week" if period in {"1y", "5y_risk"} else "month"
