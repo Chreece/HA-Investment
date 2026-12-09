@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .base import MarketProvider, ProviderError
@@ -31,7 +31,7 @@ _PERIOD = {
     "1m": ("1day", 45, 31 * 24 * 3600),
     "3m": ("1day", 110, 93 * 24 * 3600),
     "1y": ("1day", 380, 370 * 24 * 3600),
-    "5y": ("1week", 280, 5 * 370 * 24 * 3600),
+    "5y": ("1day", 1850, 5 * 370 * 24 * 3600),
     "all": ("1day", 5000, 0),
 }
 
@@ -194,16 +194,41 @@ class TwelveDataProvider(MarketProvider):
         }
         if exchange:
             params["exchange"] = exchange
-        data = await self._get_json("time_series", **params)
-        cutoff = int(time.time()) - horizon if horizon else 0
-        points: list[HistoryPoint] = []
-        for row in data.get("values") or []:
-            if not isinstance(row, dict) or row.get("close") in (None, ""):
-                continue
-            ts = _timestamp(row.get("datetime") or row.get("timestamp"))
-            if ts >= cutoff:
-                points.append(HistoryPoint(ts=ts, value=float(row["close"])))
-        points.sort(key=lambda item: item.ts)
+        cutoff = int(time.time()) - horizon if horizon else float("-inf")
+        # Twelve Data caps one response at 5,000 bars. Page backwards for the
+        # lifetime range until the listing's actual available history ends.
+        if period == "all":
+            params["order"] = "DESC"
+        collected: dict[int, HistoryPoint] = {}
+        while True:
+            try:
+                data = await self._get_json("time_series", **params)
+            except ProviderError:
+                if collected:
+                    # Preserve usable pages; coverage reporting and future
+                    # archive refreshes can expose/fill unavailable older data.
+                    break
+                raise
+            page = data.get("values") or []
+            timestamps = []
+            for row in page:
+                if not isinstance(row, dict) or row.get("close") in (None, ""):
+                    continue
+                stamp = row.get("datetime") or row.get("timestamp")
+                if not stamp:
+                    continue
+                ts = _timestamp(stamp)
+                if ts >= cutoff:
+                    timestamps.append(ts)
+                    collected[ts] = HistoryPoint(ts=ts, value=float(row["close"]))
+            if period != "all" or len(page) < outputsize or not timestamps:
+                break
+            earliest = datetime.fromtimestamp(min(timestamps), timezone.utc).date()
+            end_date = (earliest-timedelta(days=1)).isoformat()
+            if "end_date" in params and end_date >= params["end_date"]:
+                break
+            params["end_date"] = end_date
+        points = sorted(collected.values(), key=lambda item: item.ts)
         if not points:
             raise ProviderError(f"No Twelve Data history for {symbol}")
         return points

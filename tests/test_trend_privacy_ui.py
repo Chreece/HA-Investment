@@ -99,7 +99,7 @@ const snapshot=panel=>{
     const scope=testCase.scope||'portfolio';
     panel._trend={scope,id:scope==='holding'?'example':scope==='category'?'stock':null,
       period:'1m',metric:testCase.metric||'value',points,currency:'EUR',left:20,top:40,
-      loading:!!testCase.loading,zoomStart:0,zoomEnd:null,hoverIndex:null};
+      loading:!!testCase.loading,zoomStart:0,zoomEnd:null,hoverIndex:null,history:testCase.history?{twr_pct:12.34,xirr_pct:56.78,complete:true,metrics:{twr:points.map((p,i)=>({ts:p.ts,value:i*2}))},transaction_markers:[{ts:points[1].ts,type:'buy'}]}:undefined};
     panel.call=async message=>message.type==='investment/history'?{points,currency:'EUR'}:{};
     panel.shadowRoot.innerHTML='<div id="trend-slot"></div><button id="elsewhere">Elsewhere</button>';
     panel.updateTrendUi();panel.bind();
@@ -306,3 +306,14 @@ def test_loading_history_has_no_unmasked_amount_placeholder():
     snapshots, = run_ui({"loading": True})
     assert_masked(snapshots[0], complete=False)
     assert len(snapshots[0]["fields"]) == 3
+
+
+def test_lifetime_return_summary_and_twr_are_private():
+    snapshots, = run_ui({"metric":"twr","history":True,"actions":[{"type":"hover"}]})
+    for snapshot in snapshots:
+        assert_masked(snapshot,complete=False)
+        assert len(snapshot["fields"])==15
+        assert field(snapshot,"twr-summary")["text"]==MASK
+        assert field(snapshot,"xirr-summary")["text"]==MASK
+        assert "12.34" not in snapshot["text"]
+        assert "56.78" not in snapshot["text"]

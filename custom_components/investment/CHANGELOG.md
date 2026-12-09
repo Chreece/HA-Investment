@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.9
+
+- Lifetime market and FX history from 30 days before the earliest purchase, with local persistent archive and daily background refresh; no five-year cap or Recorder expansion.
+- Date-based portfolio valuation, transaction markers, independent market-price history, cost-basis overlays, and explicit missing/coarse price coverage.
+- Daily cash-flow-adjusted TWR, annualized XIRR, selectable benchmark price-return overlays, and transaction/FX-aware daily P/L.
+- Preserve incognito privacy and display unknown values as unavailable rather than zero. Legacy positions with unknown dates and unrecorded corporate actions must be reconciled with original transaction statements.
+
+
 ## Unreleased
 
 - Fixed incognito history amount leaks, including summary values, axes, hover text and accessible labels; timed reveals remain available.

@@ -1584,6 +1584,11 @@ class InvestmentManager:
                 item["quantity"] = quantity
                 value = current_price_base * quantity
                 previous_value = today_change = today_pct = today_denominator = None
+                if previous_price_base is None and ledger.rows and all(
+                    effective_date(r)>=day_start(int(time.time())) for r in ledger.rows
+                ):
+                    previous_price_base=0.0
+                    previous_ts=day_start(int(time.time()))-1
                 if previous_price_base is not None and previous_ts is not None:
                     previous_qty = sum((-1 if r.get("type")=="sell" else 1)*float(r.get("quantity") or 0)
                                        for r in ledger.rows if effective_date(r)<=day_start(previous_ts))
@@ -2057,10 +2062,20 @@ class InvestmentManager:
                         try:
                             async with self._network_sem:
                                 candidate = list(await self.yahoo.async_history(f"{a}-{b}", "all"))
-                            if candidate and min(p.ts for p in candidate) <= min(p.ts for p in points):
-                                points = candidate
+                            if candidate:
+                                first_daily = min(p.ts for p in candidate)
+                                points = [p for p in points if p.ts<first_daily] + candidate
                         except Exception:
-                            pass
+                            # Retain earlier weekly observations, but obtain daily
+                            # closes for the recent available range as well.
+                            try:
+                                async with self._network_sem:
+                                    recent = list(await self.kraken.async_history(holding["provider_id"], "1y"))
+                                if recent:
+                                    first_daily = min(p.ts for p in recent)
+                                    points = [p for p in points if p.ts<first_daily]+recent
+                            except Exception:
+                                pass
             except Exception as first_err:
                 if provider_name == "yahoo":
                     async with self._network_sem:
@@ -2089,15 +2104,19 @@ class InvestmentManager:
         if not symbol:
             raise ProviderError(str(first_err)) from first_err
         yahoo_symbol = symbol.replace("/", "-") if str(holding.get("category") or "") == "crypto" else symbol
-        try:
-            async with self._network_sem:
-                return list(await self.yahoo.async_history(yahoo_symbol, period))
-        except Exception:
+        expected = str(holding.get("currency") or "")
+        for adapter, candidate in ((self.yahoo,yahoo_symbol),(self.stooq,symbol)):
             try:
                 async with self._network_sem:
-                    return list(await self.stooq.async_history(symbol, period))
+                    quote = await adapter.async_quote(candidate)
+                    # Currency scale matters as well as currency identity. A
+                    # USD or pence listing must never masquerade as EUR/GBP.
+                    if expected and self._normalize_currency(quote.currency)!=self._normalize_currency(expected):
+                        raise ProviderError("Historical fallback currency mismatch")
+                    return list(await adapter.async_history(candidate,period))
             except Exception:
-                raise ProviderError(str(first_err)) from first_err
+                continue
+        raise ProviderError(str(first_err)) from first_err
 
     async def _history(self, holding: dict[str, Any], period: str) -> list[HistoryPoint]:
         if period in {"1d", "7d"}:
@@ -2278,14 +2297,23 @@ class InvestmentManager:
             first = earliest_purchase([h])
             first_price = min((p.ts for p in ps),default=None)
             _,asset_gaps = reconstruct([(rs,ps)],start-DAY,now,daily=daily)
+            active_from=max(first if first is not None else start,start)
+            relevant=sorted(p.ts for p in dp if p.ts>=active_from-DAY)
+            # Weekly-only fallback histories can be shown at their resolution,
+            # but are not sufficiently precise for daily TWR.
+            coarse=any(b-a>5*DAY and b-a<=10*DAY for a,b in zip(relevant,relevant[1:]))
             coverage.append({"holding_id":h["id"],"first_purchase":first,"first_price":first_price,
                              "last_price":max((p.ts for p in ps),default=None),
                              "complete":not asset_gaps and (not error or not any(float(r.get("quantity") or 0)>0 for r in rs)),
-                             "ledger_complete":ok})
+                             "coarse":coarse,"ledger_complete":ok})
         ledger_ok=all(ok for _,_,ok,_,_ in data)
         complete=not gaps and all(c["complete"] for c in coverage)
         daily_values,daily_gaps=reconstruct([(r,dp) for r,_,_,_,dp in data],start-DAY,now,daily=True)
         stats=performance(daily_values,rows,start,complete=not daily_gaps and ledger_ok)
+        coarse=any(c["coarse"] for c in coverage)
+        if coarse:
+            stats["twr"]=[]
+            stats["twr_pct"]=None
         metrics=accounting_series(points,rows) if ledger_ok else {"costBasis":[],"pnl":[],"unrealized":[],"realized":[]}
         metrics["price"]=[p.as_dict() for p in data[0][1] if p.ts>=start] if scope=="holding" else []
         metrics["twr"]=stats["twr"]
@@ -2307,7 +2335,7 @@ class InvestmentManager:
         result={"period":period,"scope":scope,"scope_id":scope_id,"currency":base,
                 "points":[p.as_dict() for p in points],"metrics":metrics,"start_ts":start,
                 "first_purchase":earliest_purchase(holdings),"coverage":coverage,"complete":complete,
-                "missing_points":gaps,"return_complete":not daily_gaps and ledger_ok,"twr_pct":stats["twr_pct"],"xirr_pct":stats["xirr_pct"],
+                "missing_points":gaps,"coarse_history":coarse,"return_complete":not daily_gaps and ledger_ok and not coarse,"twr_pct":stats["twr_pct"],"xirr_pct":stats["xirr_pct"],
                 "manual_cost_override":scope!="holding" and any(k in (user.get("category_expenses") or {}) for k in {h.get("category") for h in holdings}),
                 "benchmark":benchmark,"benchmark_points":benchmark_points,
                 "transaction_markers":[{"ts":effective_date(r),"type":r.get("type","buy")} for r in rows if effective_date(r)>=start]}

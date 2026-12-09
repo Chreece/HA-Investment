@@ -3,8 +3,8 @@ from __future__ import annotations
 
 DOMAIN = "investment"
 NAME = "HA Investment"
-VERSION = "0.4.0"
-PANEL_ASSET_REVISION = "0.4.0-r50-main"
+VERSION = "2026.12.9"
+PANEL_ASSET_REVISION = "2026.12.9-lifetime-history"
 PANEL_URL = "investment"
 PANEL_NAME = "investment-panel"
 PANEL_TITLE = "Investments"

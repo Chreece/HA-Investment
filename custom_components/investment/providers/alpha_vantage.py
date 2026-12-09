@@ -166,7 +166,7 @@ class AlphaVantageProvider(MarketProvider):
         key = _series_key(data)
         if not key or not isinstance(data.get(key), dict):
             raise ProviderError(f"No Alpha Vantage history for {symbol}")
-        cutoff = int(time.time()) - horizon if horizon else 0
+        cutoff = int(time.time()) - horizon if horizon else float("-inf")
         points: list[HistoryPoint] = []
         for stamp, row in data[key].items():
             if not isinstance(row, dict):

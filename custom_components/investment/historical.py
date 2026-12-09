@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime
-from math import exp, isfinite, log1p
+from math import exp, isfinite
 from typing import Any
 
 from .ledger import personal_quantity, transaction_date
@@ -33,7 +33,7 @@ def earliest_purchase(holdings: list[dict[str, Any]]) -> int | None:
 def history_start(holdings: list[dict[str, Any]], period: str, now: int) -> int:
     first = earliest_purchase(holdings)
     if period == "all":
-        return max(0, (first if first is not None else day_start(now)) - 30*DAY)
+        return (first if first is not None else day_start(now)) - 30*DAY
     if period in {"1d", "7d"}:
         return day_start(now) - (DURATIONS[period]-DAY)
     return day_start(now) - DURATIONS[period]

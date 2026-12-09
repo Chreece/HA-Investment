@@ -136,7 +136,10 @@ class KrakenProvider(MarketProvider):
         since = max(0, int(time.time()) - horizon)
         result = await self._get("OHLC", pair=provider_id, interval=interval, since=since)
         rows = next((value for key, value in result.items() if key != "last"), [])
-        points = [HistoryPoint(int(row[0]), float(row[4])) for row in rows if len(row) > 4]
+        now = int(time.time())
+        # OHLC timestamps identify the OPEN of a candle. Its close cannot be
+        # available before the end of that interval (except the live candle).
+        points = [HistoryPoint(min(int(row[0])+interval*60-1,now), float(row[4])) for row in rows if len(row) > 4]
         if not points:
             raise ProviderError(f"No Kraken history for {provider_id}")
         return points

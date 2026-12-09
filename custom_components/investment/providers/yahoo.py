@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import quote
 
 from .base import MarketProvider, ProviderError, quote_currency_matches
@@ -479,6 +481,15 @@ class YahooProvider(MarketProvider):
             raise ProviderError(f"No Yahoo chart data for {symbol}")
         return result
 
+    @staticmethod
+    def _market_day(ts: int, meta: dict) -> int:
+        try:
+            timezone = ZoneInfo(str(meta.get("exchangeTimezoneName") or "UTC"))
+        except (ValueError, ZoneInfoNotFoundError):
+            timezone = UTC
+        day = datetime.fromtimestamp(ts, timezone).date()
+        return int(datetime(day.year,day.month,day.day,tzinfo=UTC).timestamp())
+
     async def async_quote(self, provider_id: str) -> Quote:
         result = await self._chart(provider_id, "5d", "1d")
         meta = result.get("meta", {})
@@ -490,8 +501,8 @@ class YahooProvider(MarketProvider):
         if price is None:
             raise ProviderError(f"No latest price for {provider_id}")
         market_time = int(meta.get("regularMarketTime") or time.time())
-        prior = [(int(ts), float(v)) for ts,v in zip(result.get("timestamp") or [],closes)
-                 if v is not None and int(ts)//86400 < market_time//86400]
+        prior = [(self._market_day(int(ts),meta), float(v)) for ts,v in zip(result.get("timestamp") or [],closes)
+                 if v is not None and self._market_day(int(ts),meta) < self._market_day(market_time,meta)]
         # chartPreviousClose can refer to the beginning of the requested range.
         # Use the actual preceding trading observation instead.
         prev_ts, prev = prior[-1] if prior else (None, None)
@@ -510,9 +521,9 @@ class YahooProvider(MarketProvider):
         result = await self._chart(provider_id, range_, interval)
         timestamps = result.get("timestamp") or []
         closes = (((result.get("indicators") or {}).get("quote") or [{}])[0].get("close") or [])
-        cutoff = int(time.time()) - horizon if horizon else 0
+        cutoff = int(time.time()) - horizon if horizon else float("-inf")
         points = [
-            HistoryPoint(int(ts), float(value))
+            HistoryPoint(self._market_day(int(ts),result.get("meta",{})) if interval in {"1d","1wk","1mo"} else int(ts), float(value))
             for ts, value in zip(timestamps, closes, strict=False)
             if value is not None and int(ts) >= cutoff
         ]

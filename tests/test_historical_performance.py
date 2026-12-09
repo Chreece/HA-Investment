@@ -88,3 +88,17 @@ def test_today_buy_and_sell_are_not_market_gains():
 def test_xirr_over_a_century_does_not_overflow():
     t=ts("1900-01-01")
     assert xirr([(t,-100),(t+36500*DAY,200)])==pytest.approx((2**0.01-1)*100)
+
+
+def test_purchase_before_epoch_has_no_arbitrary_cutoff():
+    row=buy("1965-01-03",10,100)
+    assert history_start([{"transactions":[row]}],"all",ts("2026-12-09"))==ts("1965-01-03")-30*DAY
+
+def test_stock_return_before_purchase_not_in_personal_profit():
+    start=ts("2024-01-01")
+    row=buy("2024-02-01",10,200)
+    prices=[HistoryPoint(t,10 if t<ts("2024-02-01") else 20) for t in range(start,ts("2024-03-01")+1,DAY)]
+    points,gaps=reconstruct([([row],prices)],start,ts("2024-03-01"),daily=True)
+    assert gaps==0
+    assert points[0].value==0
+    assert performance(points,[row],start,complete=True)["twr_pct"]==pytest.approx(0)
