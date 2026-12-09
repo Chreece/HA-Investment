@@ -5,7 +5,7 @@ PANEL = (Path(__file__).resolve().parents[1] / "custom_components" / "investment
 
 def test_history_analysis_exposes_metric_specific_modes():
     assert "trendMetricPoints(tr=this._trend)" in PANEL
-    assert '["value","costBasis","invested","costs","assetFees","pnl"]' in PANEL
+    assert '["value","costBasis","invested","costs","assetFees","pnl","price","quantity","realized","unrealized","twr"]' in PANEL
     assert 'data-trend-metric="${key}"' in PANEL
     assert "trendMetricLabel(metric=this._trend?.metric)" in PANEL
 

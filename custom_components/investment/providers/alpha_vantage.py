@@ -27,7 +27,7 @@ _PERIOD = {
     "3m": ("TIME_SERIES_DAILY", None, 93 * 24 * 3600),
     "1y": ("TIME_SERIES_DAILY", None, 370 * 24 * 3600),
     "5y": ("TIME_SERIES_WEEKLY", None, 5 * 370 * 24 * 3600),
-    "all": ("TIME_SERIES_WEEKLY", None, 0),
+    "all": ("TIME_SERIES_DAILY", None, 0),
 }
 
 
@@ -144,7 +144,7 @@ class AlphaVantageProvider(MarketProvider):
             price=float(price),
             currency=currency,
             previous_close=float(previous) if previous not in (None, "") else None,
-            market_time=int(time.time()),
+            market_time=_ts(row["07. latest trading day"]) if row.get("07. latest trading day") else int(time.time()),
             source=self.title,
             delayed=(
                 True
@@ -161,7 +161,7 @@ class AlphaVantageProvider(MarketProvider):
             params["interval"] = interval
             params["outputsize"] = "full"
         elif function == "TIME_SERIES_DAILY":
-            params["outputsize"] = "full" if period == "1y" else "compact"
+            params["outputsize"] = "full" if period in {"1y", "all"} else "compact"
         data = await self._get_json(**params)
         key = _series_key(data)
         if not key or not isinstance(data.get(key), dict):

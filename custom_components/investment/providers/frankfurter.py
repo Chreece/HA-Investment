@@ -96,16 +96,15 @@ class FrankfurterProvider(MarketProvider):
         rate = float(data["rate"])
         history = sorted(await self.async_history(provider_id, "7d"), key=lambda point: point.ts)
         prev = history[-2].value if len(history) > 1 else None
-        return Quote(price=rate, currency=quote, previous_close=prev, source=self.title, delayed=True)
+        return Quote(price=rate, currency=quote, previous_close=prev, source=self.title, delayed=True,
+                     market_time=history[-1].ts if history else None,
+                     previous_close_time=history[-2].ts if len(history)>1 else None)
 
     async def async_history(self, provider_id: str, period: str) -> Sequence[HistoryPoint]:
         base, quote = provider_id.upper().split("/", 1)
         days = _HORIZON_DAYS.get(period, 35)
         start = date(1948, 1, 1) if period == "all" else date.today() - timedelta(days=days)
         params = {"base": base, "quotes": quote, "from": start.isoformat()}
-        if period == "1y":
-            # Keep actual daily FX observations; do not use monthly averages.
-            pass
         rows = await self._get("rates", **params)
         points: list[HistoryPoint] = []
         if isinstance(rows, list):

@@ -73,3 +73,18 @@ def test_xirr_annualization_and_ambiguous():
     t=ts("2024-01-01")
     assert xirr([(t,-100),(t+365*DAY,110)])==pytest.approx(10)
     assert xirr([(t,-100),(t+365*DAY,230),(t+730*DAY,-132)]) is None
+
+
+def test_today_buy_and_sell_are_not_market_gains():
+    from ha_investment_history_test.historical import daily_change
+    previous=ts("2026-12-08")
+    now=ts("2026-12-09")
+    rows=[buy("2026-12-09",10,100)]
+    assert daily_change(200,100,rows,previous,now)==(0,200)
+    rows=[{"type":"sell","date":"2026-12-09","quantity":5,"net_proceeds":55}]
+    assert daily_change(50,100,rows,previous,now)==(5,100)
+    assert daily_change(200,100,[buy("2026-12-09",10,None)],previous,now)==(None,None)
+
+def test_xirr_over_a_century_does_not_overflow():
+    t=ts("1900-01-01")
+    assert xirr([(t,-100),(t+36500*DAY,200)])==pytest.approx((2**0.01-1)*100)

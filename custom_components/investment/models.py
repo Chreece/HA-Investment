@@ -28,6 +28,7 @@ class Quote:
     market_time: int | None = None
     source: str | None = None
     delayed: bool | None = None
+    previous_close_time: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

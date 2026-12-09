@@ -34,6 +34,8 @@ def history_start(holdings: list[dict[str, Any]], period: str, now: int) -> int:
     first = earliest_purchase(holdings)
     if period == "all":
         return max(0, (first if first is not None else day_start(now)) - 30*DAY)
+    if period in {"1d", "7d"}:
+        return day_start(now) - (DURATIONS[period]-DAY)
     return day_start(now) - DURATIONS[period]
 
 def observations(points: list[HistoryPoint], *, daily: bool, now: int) -> list[HistoryPoint]:
@@ -114,14 +116,17 @@ def xirr(flows: list[tuple[int,float]]) -> float | None:
     if years[-1] < 30/365:
         return None
     def npv(x):
-        return sum(v*exp(-x*y) for (_,v),y in zip(items,years))
+        # Scale the discount factors to prevent overflow for multidecade histories.
+        offsets=[-x*y for y in years]
+        anchor=max(offsets)
+        return sum(v*exp(offset-anchor) for (_,v),offset in zip(items,offsets))
     # Scan log(1+r) to detect multiple sign-changing roots.
     grid = [-13 + i*26/260 for i in range(261)]
     roots = []
     a, fa = grid[0], npv(grid[0])
     for b in grid[1:]:
         fb = npv(b)
-        if abs(fa)<1e-9:
+        if fa==0:
             roots.append(a)
         elif fa*fb < 0:
             lo,hi = a,b
@@ -133,7 +138,7 @@ def xirr(flows: list[tuple[int,float]]) -> float | None:
                     lo=mid
             roots.append((lo+hi)/2)
         a,fa=b,fb
-    if abs(fa)<1e-9:
+    if fa==0:
         roots.append(a)
     unique=[]
     for root in roots:
@@ -192,6 +197,26 @@ def performance(points: list[HistoryPoint], rows: list[dict[str, Any]],
         return empty
     cash.append((ordered[-1].ts,ordered[-1].value))
     return {"twr":curve,"twr_pct":curve[-1]["value"],"xirr_pct":xirr(cash)}
+
+def daily_change(value: float, previous: float, rows: list[dict[str, Any]],
+                 previous_ts: int, now: int) -> tuple[float | None, float | None]:
+    """Flow-adjusted gain and denominator since the previous observed session.
+
+    Date-only transactions on the previous session date belong to its closing
+    valuation. Cash fees are part of the actual BUY/SELL cash flows.
+    """
+    inflow=outflow=0.0
+    for row in rows:
+        day=effective_date(row)
+        if not day_start(previous_ts)<day<=day_start(now):
+            continue
+        sell=row.get("type")=="sell"
+        amount=row.get("net_proceeds" if sell else "all_in_cost")
+        if amount is None or not isfinite(float(amount)):
+            return None,None
+        if sell: outflow+=float(amount)
+        else: inflow+=float(amount)
+    return value+outflow-previous-inflow,previous+inflow
 
 def accounting_series(points: list[HistoryPoint], rows: list[dict[str, Any]]) -> dict[str, list[dict]]:
     """Historical cost basis and P/L with unknown monetary values kept unknown."""

@@ -7,7 +7,7 @@ import logging
 import math
 import re
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any
@@ -56,7 +56,7 @@ from .ledger import (
     validate_transaction_date,
 )
 from .models import HistoryPoint, Quote
-from .historical import (BENCHMARKS, DAY, accounting_series, day_start, effective_date,
+from .historical import (BENCHMARKS, DAY, accounting_series, daily_change, day_start, effective_date,
                          earliest_purchase, history_start, observations, performance, reconstruct)
 from .providers import (
     AlphaVantageProvider,
@@ -1554,7 +1554,27 @@ class InvestmentManager:
                 )
                 quantity = float(ledger.quantity)
                 shared_quantity_total = sum(shared_quantity(tx) for tx in (holding.get("transactions") or []))
-                previous_price_base = quote.previous_close * fx if quote.previous_close is not None else None
+                previous_price_base = None
+                previous_ts = quote.previous_close_time
+                previous_close = quote.previous_close
+                if previous_ts is None and previous_close is not None:
+                    # Other providers do not supply a previous-close date.
+                    # Use a cached historical observation, never guess yesterday's date.
+                    try:
+                        samples = await self._history(holding, "1m")
+                        prior = [p for p in samples if day_start(p.ts)<day_start(quote.market_time or int(time.time()))]
+                        if prior:
+                            last = max(prior,key=lambda p:p.ts)
+                            previous_ts,previous_close = last.ts,last.value
+                    except Exception:
+                        pass
+                if previous_ts is not None and previous_close is not None:
+                    try:
+                        previous_day = datetime.fromtimestamp(previous_ts,UTC).date().isoformat()
+                        previous_fx, _ = await self._fx_rate_on_date(quote.currency,base,previous_day)
+                        previous_price_base = previous_close*previous_fx
+                    except Exception:
+                        pass
                 shared_participants = await self._shared_participant_statistics(
                     holding, base, current_price=current_price_base, previous_price=previous_price_base
                 )
@@ -1563,15 +1583,14 @@ class InvestmentManager:
                 # but the immutable transaction ledger is authoritative.
                 item["quantity"] = quantity
                 value = current_price_base * quantity
-                previous_value = (
-                    quote.previous_close * quantity * fx if quote.previous_close is not None else None
-                )
-                today_change = value - previous_value if previous_value is not None else None
-                today_pct = (
-                    (quote.price / quote.previous_close - 1) * 100
-                    if quote.previous_close not in (None, 0)
-                    else None
-                )
+                previous_value = today_change = today_pct = today_denominator = None
+                if previous_price_base is not None and previous_ts is not None:
+                    previous_qty = sum((-1 if r.get("type")=="sell" else 1)*float(r.get("quantity") or 0)
+                                       for r in ledger.rows if effective_date(r)<=day_start(previous_ts))
+                    previous_value = max(0.0,previous_qty)*previous_price_base
+                    today_change,today_denominator = daily_change(value,previous_value,ledger.rows,
+                                                                 previous_ts,int(time.time()))
+                    today_pct = today_change/today_denominator*100 if today_change is not None and today_denominator else None
 
                 cost_basis = ledger.remaining_cost_basis
                 cost_basis_complete = ledger.cost_basis_complete
@@ -1630,6 +1649,7 @@ class InvestmentManager:
                         "previous_value": previous_value,
                         "today_change": today_change,
                         "today_pct": today_pct,
+                        "today_denominator": today_denominator,
                         "unit_pnl": unit_pnl,
                         "unit_pnl_pct": unit_pnl_pct,
                         "unit_all_in_cost": unit_all_in_cost,
@@ -1770,7 +1790,7 @@ class InvestmentManager:
         categories: dict[str, dict[str, Any]] = defaultdict(
             lambda: {
                 "value": 0.0, "today_change": 0.0, "today_current": 0.0,
-                "today_previous": 0.0, "count": 0, "has_today": False,
+                "today_previous": 0.0, "count": 0, "has_today": False, "today_complete": True,
                 "calculated_cost_basis": 0.0, "cost_basis_complete": True,
                 "transaction_cost_breakdown": {key: 0.0 for key in TRANSACTION_COST_TYPES},
                 "transaction_cost_total": 0.0,
@@ -1791,6 +1811,8 @@ class InvestmentManager:
         previous_total = 0.0
         comparable_current_total = 0.0
         has_previous = False
+        today_complete = True
+        total_today_gain = 0.0
         for item in enriched:
             cat_name = item.get("category") or "other"
             cat = categories[cat_name]
@@ -1825,27 +1847,37 @@ class InvestmentManager:
                     (item.get("transaction_cost_breakdown") or {}).get(cost_type) or 0
                 )
 
+            if item.get("status") != "ok" or item.get("today_change") is None:
+                # An unavailable active asset must not silently disappear from
+                # portfolio daily performance. Closed positions without trades
+                # in the period are structural zeros, not missing investments.
+                if float(item.get("quantity") or 0)>1e-12 or any(
+                    effective_date(r)>=day_start(int(time.time()))-7*DAY for r in item.get("transactions",[])
+                ):
+                    cat["today_complete"]=False
+                    today_complete=False
             if item.get("status") != "ok":
                 continue
 
             value = float(item.get("value") or 0)
             total += value
             cat["value"] += value
-            if item.get("previous_value") is not None:
-                previous_total += float(item["previous_value"])
-                comparable_current_total += value
+            if item.get("today_change") is not None:
+                denominator=float(item.get("today_denominator") or 0)
+                gain=float(item["today_change"])
+                previous_total += denominator
+                total_today_gain += gain
                 has_previous = True
-                cat["today_change"] += float(item.get("today_change") or 0)
-                cat["today_current"] += value
-                cat["today_previous"] += float(item["previous_value"])
+                cat["today_change"] += gain
+                cat["today_previous"] += denominator
                 cat["has_today"] = True
 
         # Preserve manually-entered category expenses even when a category currently has no holdings.
         for cat_name in category_expenses:
             categories[cat_name]
 
-        total_today = comparable_current_total - previous_total if has_previous else None
-        total_today_pct = (comparable_current_total / previous_total - 1) * 100 if has_previous and previous_total else None
+        total_today = total_today_gain if has_previous and today_complete else None
+        total_today_pct = total_today/previous_total*100 if total_today is not None and previous_total else None
         cats_out = []
         grand_cost_basis = 0.0
         grand_transaction_cost_total = 0.0
@@ -1864,8 +1896,8 @@ class InvestmentManager:
         grand_cost_basis_complete = True
         for name, cat in categories.items():
             cat_today_pct = None
-            if cat["has_today"] and cat["today_previous"]:
-                cat_today_pct = (cat["today_current"] / cat["today_previous"] - 1) * 100
+            if cat["has_today"] and cat["today_complete"] and cat["today_previous"]:
+                cat_today_pct = cat["today_change"]/cat["today_previous"]*100
             manual_expense = category_expenses.get(name)
             if manual_expense is not None:
                 cost_basis = float(manual_expense)
@@ -1923,7 +1955,7 @@ class InvestmentManager:
                 {
                     "category": name,
                     "value": cat["value"],
-                    "today_change": cat["today_change"] if cat["has_today"] else None,
+                    "today_change": cat["today_change"] if cat["has_today"] and cat["today_complete"] else None,
                     "today_pct": cat_today_pct,
                     "manual_expense": float(manual_expense) if manual_expense is not None else None,
                     "calculated_cost_basis": cat["calculated_cost_basis"] if cat["cost_basis_complete"] else None,
@@ -2068,18 +2100,27 @@ class InvestmentManager:
                 raise ProviderError(str(first_err)) from first_err
 
     async def _history(self, holding: dict[str, Any], period: str) -> list[HistoryPoint]:
+        if period in {"1d", "7d"}:
+            return await self._fetch_history(holding, period)
         if period not in {"all", "5y"}:
+            key = json.dumps([holding["provider"], holding["provider_id"]])
+            saved = self._archive.get(key, {}).get("points", [])
+            now = int(time.time())
+            horizon = {"1m": 38, "3m": 100, "1y": 375}.get(period, 38)*DAY
+            archive = [HistoryPoint(**p) for p in saved if p["ts"]>=now-horizon]
+            if archive and archive[0].ts<=now-horizon+7*DAY and now-archive[-1].ts<4*DAY:
+                return archive
             try:
-                return await self._fetch_history(holding, period)
+                # Fetch a preceding observation as well as the selected window.
+                fetch_period = {"1m":"3m","3m":"1y","1y":"5y"}.get(period,period)
+                fresh = await self._fetch_history(holding, fetch_period)
+                merged = {day_start(p.ts):p for p in archive}
+                merged.update({day_start(p.ts):p for p in fresh})
+                return sorted((p for p in merged.values() if p.ts>=now-horizon),key=lambda p:p.ts)
             except Exception:
-                # Archived daily data can safely serve daily ranges, not intraday bars.
-                if period in {"1d", "7d"}:
-                    raise
-                key = json.dumps([holding["provider"], holding["provider_id"]])
-                saved = self._archive.get(key, {}).get("points", [])
-                if not saved:
-                    raise
-                return [HistoryPoint(**p) for p in saved]
+                if archive:
+                    return archive
+                raise
         key = json.dumps([holding["provider"], holding["provider_id"]])
         lock = self._archive_locks.setdefault(key, asyncio.Lock())
         async with lock:
@@ -2192,40 +2233,60 @@ class InvestmentManager:
             except Exception:
                 ledger_ok = False
             prices = []
+            daily_prices = []
             error = None
             try:
                 quote = await self._quote(holding)
+            except Exception:
+                quote = None
+            currency = quote.currency if quote else holding.get("currency")
+            try:
+                if not currency:
+                    raise ProviderError("Historical quote currency unknown")
                 native = await self._history(holding, period)
-                converted = await self._convert_history(native, quote.currency, base, period)
+                converted = await self._convert_history(native, currency, base, period)
                 prices = observations(converted, daily=daily, now=now)
-                # Reconcile the endpoint with the live valuation when available.
-                fx = await self._fx_rate(quote.currency, base)
-                current = quote.price * fx
-                if current > 0 and math.isfinite(current) and (not quote.market_time or now-quote.market_time <= 10*DAY):
-                    prices = [p for p in prices if p.ts < now] + [HistoryPoint(now,current)]
             except Exception as err:
                 error = str(err)
-            return rows, prices, ledger_ok, error
+            if daily:
+                daily_prices = prices
+            else:
+                try:
+                    native = await self._history(holding,"1m")
+                    daily_prices = observations(await self._convert_history(native,currency,base,"1m"),daily=True,now=now)
+                except Exception:
+                    daily_prices = []
+            # An offline market source must not hide previously archived data.
+            # Live quotes only update the endpoint if they are available.
+            if quote is not None:
+                try:
+                    fx = await self._fx_rate(quote.currency, base)
+                    current = quote.price*fx
+                    if current>0 and math.isfinite(current) and (not quote.market_time or now-quote.market_time<=10*DAY):
+                        prices = [p for p in prices if p.ts<now]+[HistoryPoint(now,current)]
+                        daily_prices = [p for p in daily_prices if p.ts<now]+[HistoryPoint(now,current)]
+                except Exception:
+                    pass
+            return rows, prices, ledger_ok, error, daily_prices
         data = await asyncio.gather(*(series_for(h) for h in holdings))
         # Include one preceding day for cash-flow-adjusted return calculation.
-        reconstructed, gaps = reconstruct([(r,p) for r,p,_,_ in data],start-DAY,now,daily=daily)
+        reconstructed, gaps = reconstruct([(r,p) for r,p,_,_,_ in data],start-DAY,now,daily=daily)
         points = [p for p in reconstructed if p.ts >= start]
-        rows = [r for rs,_,_,_ in data for r in rs]
+        rows = [r for rs,_,_,_,_ in data for r in rs]
         coverage = []
-        for h,(rs,ps,ok,error) in zip(holdings,data):
+        for h,(rs,ps,ok,error,dp) in zip(holdings,data):
             first = earliest_purchase([h])
             first_price = min((p.ts for p in ps),default=None)
+            _,asset_gaps = reconstruct([(rs,ps)],start-DAY,now,daily=daily)
             coverage.append({"holding_id":h["id"],"first_purchase":first,"first_price":first_price,
                              "last_price":max((p.ts for p in ps),default=None),
-                             "complete":bool(ps) and not error and (first is None or first_price <= max(first,start)+DAY),
+                             "complete":not asset_gaps and (not error or not any(float(r.get("quantity") or 0)>0 for r in rs)),
                              "ledger_complete":ok})
-        ledger_ok=all(ok for _,_,ok,_ in data)
-        # Missing market points and unknown cost/proceeds must not produce a
-        # misleading performance percentage. For short intraday windows the
-        # date-only ledger cannot establish exact execution times.
+        ledger_ok=all(ok for _,_,ok,_,_ in data)
         complete=not gaps and all(c["complete"] for c in coverage)
-        stats=performance(reconstructed,rows,start,complete=complete and ledger_ok and daily)
-        metrics=accounting_series(points,rows) if ledger_ok else {}
+        daily_values,daily_gaps=reconstruct([(r,dp) for r,_,_,_,dp in data],start-DAY,now,daily=True)
+        stats=performance(daily_values,rows,start,complete=not daily_gaps and ledger_ok)
+        metrics=accounting_series(points,rows) if ledger_ok else {"costBasis":[],"pnl":[],"unrealized":[],"realized":[]}
         metrics["price"]=[p.as_dict() for p in data[0][1] if p.ts>=start] if scope=="holding" else []
         metrics["twr"]=stats["twr"]
         benchmark_points=[]
@@ -2233,10 +2294,11 @@ class InvestmentManager:
             try:
                 b={"provider":"yahoo","provider_id":benchmark,"symbol":benchmark}
                 quote=await self._quote(b)
-                bp=await self._history(b, "all" if period=="all" else period)
-                bp=observations(await self._convert_history(bp,quote.currency,base,period),daily=True,now=now)
+                benchmark_period="1m" if period in {"1d","7d"} else period
+                bp=await self._history(b,benchmark_period)
+                bp=observations(await self._convert_history(bp,quote.currency,base,benchmark_period),daily=True,now=now)
                 first=stats["twr"][0]["ts"]
-                initial=[p for p in bp if p.ts<=first]
+                initial=[p for p in bp if day_start(p.ts)<day_start(first)]
                 if initial and first-initial[-1].ts<=10*DAY:
                     initial_price=initial[-1].value
                     benchmark_points=[{"ts":p.ts,"value":(p.value/initial_price-1)*100} for p in bp if p.ts>=first]
@@ -2245,7 +2307,8 @@ class InvestmentManager:
         result={"period":period,"scope":scope,"scope_id":scope_id,"currency":base,
                 "points":[p.as_dict() for p in points],"metrics":metrics,"start_ts":start,
                 "first_purchase":earliest_purchase(holdings),"coverage":coverage,"complete":complete,
-                "missing_points":gaps,"twr_pct":stats["twr_pct"],"xirr_pct":stats["xirr_pct"],
+                "missing_points":gaps,"return_complete":not daily_gaps and ledger_ok,"twr_pct":stats["twr_pct"],"xirr_pct":stats["xirr_pct"],
+                "manual_cost_override":scope!="holding" and any(k in (user.get("category_expenses") or {}) for k in {h.get("category") for h in holdings}),
                 "benchmark":benchmark,"benchmark_points":benchmark_points,
                 "transaction_markers":[{"ts":effective_date(r),"type":r.get("type","buy")} for r in rows if effective_date(r)>=start]}
         self._cache.set(key,result)

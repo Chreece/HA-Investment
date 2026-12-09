@@ -68,6 +68,7 @@ class StooqProvider(MarketProvider):
             currency="USD",
             previous_close=points[-2].value if len(points) > 1 else None,
             market_time=points[-1].ts,
+            previous_close_time=points[-2].ts if len(points)>1 else None,
             source=self.title,
             delayed=True,
         )

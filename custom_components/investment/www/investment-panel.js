@@ -523,6 +523,9 @@ const UI_LANGUAGES = [
 ];
 
 const PERIODS = ["1d","7d","1m","3m","1y","5y","all"];
+Object.assign(I18N.en,{manualHistoryOverride:"Historical cost and P/L use dated transactions, not the undated manual category cost override."});
+Object.assign(I18N.de,{manualHistoryOverride:"Historische Kosten und G/V verwenden datierte Transaktionen, nicht die undatierte manuelle Kategorie-Kostenangabe."});
+Object.assign(I18N.el,{manualHistoryOverride:"Το ιστορικό κόστους και Κ/Ζ χρησιμοποιεί τις ημερομηνίες συναλλαγών, όχι τη χειροκίνητη τιμή κόστους κατηγορίας."});
 Object.assign(I18N.en,{sinceInception:"Since first purchase",historyIncomplete:"Incomplete market history — some dates or assets are unavailable.",dailyTwr:"Time-weighted return (daily)",annualizedXirr:"Annualized money-weighted return (XIRR)",benchmark:"Benchmark (price return)",noBenchmark:"None",historyCostBasis:"Cost basis",valueChange:"Value change (includes trades)",benchmarkUnavailable:"Benchmark history unavailable",returnMethod:"Daily approximation; date-only trades, contributions at start and withdrawals at end. Excludes unrecorded distributions."});
 Object.assign(I18N.de,{sinceInception:"Seit Erstkauf",historyIncomplete:"Unvollständige Kursdaten — einige Daten oder Anlagen fehlen.",dailyTwr:"Zeitgewichtete Rendite (täglich)",annualizedXirr:"Annualisierte kapitalgewichtete Rendite (XIRR)",benchmark:"Vergleich (Kursrendite)",noBenchmark:"Keiner",historyCostBasis:"Einstandskosten",valueChange:"Wertänderung (inkl. Käufe/Verkäufe)",benchmarkUnavailable:"Vergleichsdaten fehlen",returnMethod:"Tägliche Näherung; Einzahlungen zu Tagesbeginn, Auszahlungen am Tagesende. Nicht erfasste Ausschüttungen fehlen."});
 Object.assign(I18N.el,{sinceInception:"Από την πρώτη αγορά",historyIncomplete:"Ελλιπές ιστορικό τιμών — λείπουν ημερομηνίες ή επενδύσεις.",dailyTwr:"Χρονοσταθμισμένη απόδοση (ημερήσια)",annualizedXirr:"Ετησιοποιημένη χρηματοσταθμισμένη απόδοση (XIRR)",benchmark:"Δείκτης σύγκρισης (τιμή)",noBenchmark:"Κανένας",historyCostBasis:"Κόστος κτήσης",valueChange:"Μεταβολή αξίας (με συναλλαγές)",benchmarkUnavailable:"Μη διαθέσιμο ιστορικό δείκτη",returnMethod:"Ημερήσια προσέγγιση· εισροές στην αρχή, εκροές στο τέλος της ημέρας. Δεν περιλαμβάνει μη καταχωρισμένες διανομές."});
@@ -1901,15 +1904,16 @@ class InvestmentPanel extends HTMLElement {
     }
     const allowedMetrics=["value","costBasis","invested","costs","assetFees","pnl","price","quantity","realized","unrealized","twr"],preserved=this._trend&&this._trend.scope===scope&&(this._trend.id||null)===(id||null)?String(this._trend.metric||"value"):"value";
     const metric=allowedMetrics.includes(String(requestedMetric||""))?String(requestedMetric):preserved;
+    const requestId=this._historyRequestId=(this._historyRequestId||0)+1;
     this._trend={scope,id,period,metric,loading:true,points:[],left,top,zoomStart:0,zoomEnd:null,hoverIndex:null};
     this._trendDrag=null;
     this.updateTrendUi();
     try{
       const res=await this.call({type:"investment/history",scope,scope_id:id||undefined,period,...(this._historyBenchmark?{benchmark:this._historyBenchmark}:{})});
-      if(!this._trend || this._trend.scope!==scope || this._trend.id!==id || this._trend.period!==period) return;
-      const points=(res.points||[]).filter(p=>Number.isFinite(Number(p?.ts))&&Number.isFinite(Number(p?.value))).sort((a,b)=>Number(a.ts)-Number(b.ts));
-      this._trend={...this._trend,loading:false,points,history:res,currency:res.currency,zoomStart:0,zoomEnd:Math.max(0,points.length-1),hoverIndex:null};
-    }catch(e){if(this._trend&&this._trend.scope===scope&&this._trend.id===id&&this._trend.period===period)this._trend={...this._trend,loading:false,error:e?.message||String(e)};}
+      if(requestId!==this._historyRequestId || !this._trend || this._trend.scope!==scope || this._trend.id!==id || this._trend.period!==period) return;
+      const points=(res.points||[]).filter(p=>p?.value!=null&&p?.ts!=null&&Number.isFinite(Number(p.ts))&&Number.isFinite(Number(p.value))).sort((a,b)=>Number(a.ts)-Number(b.ts));
+      this._trend={...this._trend,loading:false,points,history:res,currency:res.currency,zoomStart:0,zoomEnd:null,hoverIndex:null};
+    }catch(e){if(requestId===this._historyRequestId&&this._trend&&this._trend.scope===scope&&this._trend.id===id&&this._trend.period===period)this._trend={...this._trend,loading:false,error:e?.message||String(e)};}
     this.updateTrendUi();
   }
   updateTrendUi(){
@@ -1940,10 +1944,10 @@ class InvestmentPanel extends HTMLElement {
         const fallbackDate=Date.parse(String(row?.date||""));
         const ts=Number(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):(row?.sort_ts||row?.created_at||0));
         if(!Number.isFinite(ts)||ts<=0)continue;
-        events.push({...row,sort_ts:ts,holding_id:holding.id});
+        events.push({...row,entry_order:Number(row?.sort_ts||row?.created_at||0),sort_ts:ts,holding_id:holding.id});
       }
     }
-    return events.sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||String(a.id||"").localeCompare(String(b.id||"")));
+    return events.sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||Number(a.entry_order||0)-Number(b.entry_order||0)||String(a.id||"").localeCompare(String(b.id||"")));
   }
   trendMetricLabel(metric=this._trend?.metric){
     return metric==="twr"?this.t("dailyTwr"):metric==="costBasis"?this.t("currentCostBasis"):metric==="invested"?this.t("principalSpent"):metric==="costs"?this.t("otherCosts"):metric==="assetFees"?this.t("assetFees"):metric==="quantity"?this.t("currentUnits"):metric==="price"?this.t("price"):metric==="realized"?this.t("realizedPnl"):metric==="unrealized"?this.t("unrealizedPnl"):metric==="pnl"?this.t("totalPnl"):this.t("value");
@@ -1966,6 +1970,7 @@ class InvestmentPanel extends HTMLElement {
   trendMetricTone(tr,value=null,change=null){
     const metric=String(tr?.metric||"value");
     if(["pnl","realized","unrealized"].includes(metric))return this.signClass(value);
+    if(metric==="twr")return this.signClass(value);
     if(metric==="value"||metric==="price")return this.signClass(change);
     if(metric==="costs"||metric==="assetFees")return "warning";
     return "accent";
@@ -2034,7 +2039,7 @@ class InvestmentPanel extends HTMLElement {
     return null;
   }
   ledgerMetricSeries(events=[],startTs=0,endTs=Math.floor(Date.now()/1000)){
-    const sorted=(events||[]).filter(row=>Number.isFinite(Number(row?.sort_ts))).slice().sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||String(a.id||"").localeCompare(String(b.id||"")));
+    const sorted=(events||[]).filter(row=>Number.isFinite(Number(row?.sort_ts))).slice().sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||Number(a.entry_order||0)-Number(b.entry_order||0)||String(a.id||"").localeCompare(String(b.id||"")));
     const result={invested:[],costs:[],assetFees:[],costBasis:[],quantity:[],realized:[]};if(!sorted.length)return result;
     const state=this.newLedgerMetricState(),metrics=Object.keys(result);let index=0;
     while(index<sorted.length&&Number(sorted[index].sort_ts)<startTs)this.applyLedgerMetricEvent(state,sorted[index++]);
@@ -2049,7 +2054,7 @@ class InvestmentPanel extends HTMLElement {
     return result;
   }
   ledgerStateAtMarketPoints(events=[],marketPoints=[]){
-    const sorted=(events||[]).filter(row=>Number.isFinite(Number(row?.sort_ts))).slice().sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||String(a.id||"").localeCompare(String(b.id||"")));
+    const sorted=(events||[]).filter(row=>Number.isFinite(Number(row?.sort_ts))).slice().sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||Number(a.entry_order||0)-Number(b.entry_order||0)||String(a.id||"").localeCompare(String(b.id||"")));
     const state=this.newLedgerMetricState(),snapshots=[];let index=0;
     for(const point of (marketPoints||[])){
       while(index<sorted.length&&Number(sorted[index].sort_ts)<=Number(point.ts))this.applyLedgerMetricEvent(state,sorted[index++]);
@@ -2217,8 +2222,8 @@ class InvestmentPanel extends HTMLElement {
       <div class="history-primary"><div><small>${esc(metricLabel)}</small>${this.trendPrivateValue("current",valueText,"strong",`class="${["pnl","realized","unrealized"].includes(metric)?tone:""}"`)}</div><div class="history-period-change ${tone}"><small>${esc(metric==="value"?this.t("valueChange"):this.t("periodChange"))}</small>${this.trendPrivateValue("period-change",changeText,"strong","",this.t("periodChange"))}</div></div>
       <div class="periods history-periods">${PERIODS.map(period=>`<button class="period ${period===tr.period?"active":""}" data-period="${period}">${period==="all"?esc(this.t("sinceInception")):period.toUpperCase()}</button>`).join("")}</div>
       ${tr.loading?`<div class="chart-loading">${esc(this.t("loading"))}</div>`:tr.error?`<div class="chart-loading">${esc(this.t("error"))}</div>`:this.trendChart(pts,tr)}
-      ${!tr.loading&&tr.history?.complete===false?`<div class="trend-hint" role="status">${esc(this.t("historyIncomplete"))}</div>`:""}
-      ${!tr.loading&&tr.history?`<div class="history-stats"><span><small>${esc(this.t("dailyTwr"))}</small>${this.trendPrivateValue("twr-summary",tr.history.twr_pct==null?"—":this.pct(tr.history.twr_pct),"b")}</span><span><small>${esc(this.t("annualizedXirr"))}</small>${this.trendPrivateValue("xirr-summary",tr.history.xirr_pct==null?"—":this.pct(tr.history.xirr_pct),"b")}</span></div><div class="trend-hint">${esc(this.t("returnMethod"))}</div><label class="trend-hint" data-no-trend>${esc(this.t("benchmark"))} <select data-history-benchmark><option value="">${esc(this.t("noBenchmark"))}</option>${["SPY","VT","QQQ","AGG"].map(b=>`<option value="${b}" ${this._historyBenchmark===b?"selected":""}>${b}</option>`).join("")}</select></label>${tr.history.benchmark&&!tr.history.benchmark_points?.length?`<div class="trend-hint">${esc(this.t("benchmarkUnavailable"))}</div>`:""}`:""}
+      ${!tr.loading&&tr.history?.complete===false?`<div class="trend-hint" role="status">${esc(this.t("historyIncomplete"))}</div>`:""}${!tr.loading&&tr.history?.manual_cost_override?`<div class="trend-hint">${esc(this.t("manualHistoryOverride"))}</div>`:""}
+      ${!tr.loading&&tr.history&&Object.hasOwn(tr.history,"twr_pct")?`<div class="history-stats"><span><small>${esc(this.t("dailyTwr"))}</small>${this.trendPrivateValue("twr-summary",tr.history.twr_pct==null?"—":this.pct(tr.history.twr_pct),"b")}</span><span><small>${esc(this.t("annualizedXirr"))}</small>${this.trendPrivateValue("xirr-summary",tr.history.xirr_pct==null?"—":this.pct(tr.history.xirr_pct),"b")}</span></div><div class="trend-hint">${esc(this.t("returnMethod"))}</div><label class="trend-hint" data-no-trend>${esc(this.t("benchmark"))} <select data-history-benchmark><option value="">${esc(this.t("noBenchmark"))}</option>${["SPY","VT","QQQ","AGG"].map(b=>`<option value="${b}" ${this._historyBenchmark===b?"selected":""}>${b}</option>`).join("")}</select></label>${tr.history.benchmark&&!tr.history.benchmark_points?.length?`<div class="trend-hint">${esc(this.t("benchmarkUnavailable"))}</div>`:""}`:""}
       ${!tr.loading&&!tr.error&&numeric.length?statsHtml:""}
       ${this._trendPinned&&!tr.loading&&!tr.error&&pts.length>=2?`<div class="trend-controls" data-no-trend><button type="button" data-zoom-out title="${esc(this.t("zoomOut"))}" aria-label="${esc(this.t("zoomOut"))}">−</button><button type="button" data-zoom-reset title="${esc(this.t("resetZoom"))}" aria-label="${esc(this.t("resetZoom"))}" ${zoomed?"":"disabled"}>↺</button><button type="button" data-zoom-in title="${esc(this.t("zoomIn"))}" aria-label="${esc(this.t("zoomIn"))}">+</button></div><div class="trend-hint">${esc(this.t("trendInteractionHint"))}</div>`:""}
     </div>`;
@@ -2313,10 +2318,10 @@ class InvestmentPanel extends HTMLElement {
         const fallbackDate=Date.parse(String(row?.date||""));
         const ts=Number(Number.isFinite(fallbackDate)?Math.floor(fallbackDate/1000):(row?.sort_ts||row?.created_at||0));
         if(!Number.isFinite(ts)||ts<=0)continue;
-        events.push({...row,sort_ts:ts,holding_id:holding.id});
+        events.push({...row,entry_order:Number(row?.sort_ts||row?.created_at||0),sort_ts:ts,holding_id:holding.id});
       }
     }
-    return events.sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||String(a.id||"").localeCompare(String(b.id||"")));
+    return events.sort((a,b)=>Number(a.sort_ts)-Number(b.sort_ts)||Number(a.entry_order||0)-Number(b.entry_order||0)||String(a.id||"").localeCompare(String(b.id||"")));
   }
   dashboardSeries(portfolio=this._portfolio){
     const history=(this._dashboardHistory?.points||[]).filter(point=>Number.isFinite(Number(point?.ts))&&Number.isFinite(Number(point?.value))).map(point=>({ts:Number(point.ts),value:Number(point.value)})).sort((a,b)=>a.ts-b.ts);
@@ -2328,7 +2333,7 @@ class InvestmentPanel extends HTMLElement {
       if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))out.pnl.push({ts:point.ts,value:Number(value)});
     });
     if(Array.isArray(this._dashboardHistory?.metrics?.pnl))out.pnl=this._dashboardHistory.metrics.pnl.slice();
-    if(portfolio){
+    if(portfolio&&!(portfolio.holdings||[]).some(h=>h.status==="error"&&Number(h.quantity)>0)&&!this._dashboardHistory?.manual_cost_override){
       const ts=Math.max(Math.floor(Date.now()/1000),Number(portfolio.updated_at)||0,(history.at(-1)?.ts||0)+1);
       const append=(key,value)=>{if(value!==null&&value!==undefined&&Number.isFinite(Number(value)))out[key].push({ts,value:Number(value)});};
       append("value",portfolio.total);append("pnl",portfolio.pnl);
@@ -2877,7 +2882,7 @@ class InvestmentPanel extends HTMLElement {
       });
     }
     root.querySelector("[data-close-trend]")?.addEventListener("click",()=>this.closeTrend());
-    root.querySelectorAll("[data-history-benchmark]").forEach(select=>select.addEventListener("change",()=>{const tr=this._trend;if(!tr)return;this._historyBenchmark=select.value||null;const anchor=[...root.querySelectorAll(".trend-target")].find(el=>el.dataset.scope===tr.scope&&(el.dataset.scopeId||null)===(tr.id||null));this.loadTrend(tr.scope,tr.id,anchor,tr.period,null,tr.metric,true);}));
+    root.querySelectorAll("[data-history-benchmark]").forEach(select=>select.addEventListener("change",()=>{const tr=this._trend;if(!tr)return;this._historyBenchmark=select.value||null;const anchor=[...root.querySelectorAll(".trend-target")].find(el=>el.dataset.scope===tr.scope&&(el.dataset.scopeId||null)===(tr.id||null))||root.querySelector("[data-trend-pop]");this._trendPinned=true;this.loadTrend(tr.scope,tr.id,anchor,tr.period,null,select.value?"twr":tr.metric,true);}));
     root.querySelectorAll("[data-trend-metric]").forEach(button=>button.addEventListener("click",event=>{
       event.stopPropagation();const tr=this._trend,metric=String(button.dataset.trendMetric||"value");if(!tr||!this.trendSupportedMetrics(tr).some(([key])=>key===metric)||metric===tr.metric)return;
       tr.metric=metric;tr.hoverIndex=null;const series=this.trendMetricPoints(tr);tr.zoomStart=0;tr.zoomEnd=Math.max(0,series.length-1);this.updateTrendUi();

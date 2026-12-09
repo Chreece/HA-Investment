@@ -125,6 +125,7 @@ class KrakenProvider(MarketProvider):
             currency=quote_currency,
             previous_close=float(ticker.get("o")) if ticker.get("o") else None,
             market_time=int(time.time()),
+            previous_close_time=int(time.time())//86400*86400-1,
             source=self.title,
             delayed=False,
         )

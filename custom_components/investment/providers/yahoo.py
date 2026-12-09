@@ -489,14 +489,18 @@ class YahooProvider(MarketProvider):
             price = usable[-1]
         if price is None:
             raise ProviderError(f"No latest price for {provider_id}")
-        prev = meta.get("chartPreviousClose") or meta.get("previousClose")
-        if prev is None and len(usable) > 1:
-            prev = usable[-2]
+        market_time = int(meta.get("regularMarketTime") or time.time())
+        prior = [(int(ts), float(v)) for ts,v in zip(result.get("timestamp") or [],closes)
+                 if v is not None and int(ts)//86400 < market_time//86400]
+        # chartPreviousClose can refer to the beginning of the requested range.
+        # Use the actual preceding trading observation instead.
+        prev_ts, prev = prior[-1] if prior else (None, None)
         return Quote(
             price=float(price),
             currency=str(meta.get("currency") or "USD"),
             previous_close=float(prev) if prev is not None else None,
-            market_time=int(meta.get("regularMarketTime") or time.time()),
+            market_time=market_time,
+            previous_close_time=prev_ts,
             source=self.title,
             delayed=None,
         )
