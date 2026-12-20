@@ -327,6 +327,17 @@ class InvestmentStore:
         async with self._lock:
             return deepcopy(self._ensure_user(user_id))
 
+    async def async_commit_transfer(self, user_id: str, expected: dict, candidate: dict) -> bool:
+        """Commit a reviewed import only if the owner's portfolio is still current."""
+        async with self._lock:
+            users = self._data["users"]
+            if users.get(user_id) != expected:
+                return False
+            updated = {**self._data, "users": {**users, user_id: candidate}}
+            await self._store.async_save(updated)
+            self._data = updated
+            return True
+
     async def async_history_assets(self) -> list[tuple[dict[str, Any], str]]:
         """Return private copies for internal archive maintenance, never for a client."""
         async with self._lock:

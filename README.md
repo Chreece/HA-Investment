@@ -142,6 +142,16 @@ The dashboard includes a visual analytics area for the current portfolio mix and
 
 Detailed history is metric-aware rather than forcing every value into the same chart. Price/value use continuous market series, units use a step timeline, and realized/unrealized P/L use signed profit/loss presentation so the visual encoding matches what changed.
 
+## Move a portfolio between Home Assistant and Android
+
+1. Open **Investments → Settings → Portfolio transfer** on the source. Select **Export JSON** and save the file somewhere private. Home Assistant exports only the signed-in user’s portfolio.
+2. On the destination, open the same settings, select **Import JSON** and choose the file. Check the reporting currency and counts for new holdings, transactions, providers and manual category totals.
+3. Choose **Apply import** or **Cancel**. A preview expires after five minutes. If the destination changed during review, select the file again.
+
+Both directions use the same unencrypted JSON file, up to 16 MiB. It includes transaction dates, fees, notes, shared allocations, exchange rates and custody information. Treat it as sensitive and use only exports you trust. Home Assistant account identifiers, credentials, automation settings and remote privacy rules stay local. Market prices can be refreshed separately.
+
+An empty destination takes the file’s currency and supported preferences. An existing portfolio keeps its settings and adds missing entries. Exactly matching transactions are skipped, including on repeat imports. A changed transaction with the same ID, independently entered copies of the same instrument, conflicting provider assignments or category totals, and different reporting currencies stop the import. Reconcile those differences before retrying. No existing transaction is deleted. This is a manual transfer with no ongoing synchronization.
+
 ## Privacy model
 
 Portfolio state is stored under a Home Assistant user ID in `.storage/investment.portfolios`. WebSocket handlers derive that ID exclusively from the authenticated HA connection. There is intentionally no `user_id` parameter in any public panel command.
