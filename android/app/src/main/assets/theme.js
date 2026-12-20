@@ -25,7 +25,7 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .device-card {display:flex;align-items:center;gap:14px;width:100%;text-align:start;padding:17px 15px;border:1px solid var(--divider-color);
     background:var(--card-background-color);border-radius:18px;margin:16px 0}
 .device-card .glyph {flex:none;display:grid;place-items:center;border-radius:50%;background:#213e4c;height:44px;width:44px;color:#65e0b8}
-.device-card small,.backup small,.phone-caption {display:block;color:var(--secondary-text-color);font-size:14px;line-height:1.5;margin-top:3px}
+.device-card small,.phone-caption {display:block;color:var(--secondary-text-color);font-size:14px;line-height:1.5;margin-top:3px}
 .device-card strong {font-size:17px;display:block}
 .page:not(.start) .device-card {padding:10px 14px;gap:12px;border-radius:14px}
 .page:not(.start) .device-card .glyph {width:32px;height:32px}
@@ -68,9 +68,6 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .modal-actions {flex-wrap:wrap}
 .modal .primary-btn,.modal .secondary-btn {min-height:44px;white-space:normal}
 .settings-modal .setting-grid {margin:16px 0}
-.backup {border-top:1px solid var(--divider-color);padding-top:16px;margin:18px 0}
-.backup div {display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-.backup button {flex:auto}
 @media(max-width:680px){
     .hero {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
     .hero .hero-primary {grid-column:1/-1;grid-row:auto}

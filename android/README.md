@@ -15,9 +15,21 @@ Indications uses the original deterministic contribution model, including its id
 
 The app holds one local portfolio per Android app installation. Its account file and market archive live in the internal no-backup directory. Clearing app data or uninstalling removes them. There is no ongoing sync with Home Assistant. Anyone who can open the app on your unlocked phone can access the portfolio.
 
-**Settings → Portfolio backup → Export** writes a readable JSON file to the destination you choose. Protect this file and avoid public or shared folders. It contains transactions and settings. Market history can be downloaded again. An import asks you to review the Indications terms on the new device.
+## Move a portfolio between Home Assistant and Android
 
-**Import portfolio** accepts an app export or a copy of the Home Assistant file `.storage/investment.portfolios` containing a single account. Import requires a fresh portfolio with no holdings, manual expenses or custody providers. Only use your own trusted backup. The file size limit is 16 MiB. Incomplete ledgers, unsupported providers or ambiguous transaction ordering may require correction before import.
+1. Open **Investments → Settings → Portfolio transfer** on the source. Select **Export JSON** and save the file somewhere private. Home Assistant exports only the signed-in user’s portfolio.
+2. On the destination, open the same settings, select **Import JSON** and choose the file. Check the reporting currency and counts for new holdings, transactions, providers and manual category totals.
+3. Choose **Apply import** or **Cancel**. A preview expires after five minutes. If the destination changed during review, select the file again.
+
+Both directions use the same unencrypted JSON file, up to 16 MiB. It includes transaction dates, fees, notes, shared allocations, exchange rates and custody information. Treat it as sensitive and use only exports you trust. Home Assistant account identifiers, credentials, automation settings and remote privacy rules stay local. Market prices can be refreshed separately.
+
+An empty destination takes the file’s currency and supported preferences. An existing portfolio keeps its settings and adds missing entries. Exactly matching transactions are skipped, including on repeat imports. A changed transaction with the same ID, independently entered copies of the same instrument, conflicting provider assignments or category totals, and different reporting currencies stop the import. Reconcile those differences before retrying. No existing transaction is deleted. This is a manual transfer with no ongoing synchronization.
+
+Android 0.2.0 can read backups from 0.1.0. Use the updated Home Assistant panel to export just your account, even on a shared HA installation. An import never transfers Indications terms acceptance, unlock state or an AI Task selection. Android keeps its on-device analysis mode. If an instrument needs a paid source, the app can retain the ledger and try its existing public price fallback.
+
+### Older Home Assistant installations
+
+The Android picker also accepts a trusted copy of `.storage/investment.portfolios` containing a single account. Do not copy a multi-account store onto the phone.
 
 If your HA store contains several accounts, run the following command on a trusted machine with an authorized local copy and your exact Home Assistant user ID. Transfer only the resulting JSON to the phone. The command refuses to overwrite an existing destination.
 
@@ -25,7 +37,7 @@ If your HA store contains several accounts, run the following command on a trust
 python3 export_portfolio.py /path/to/investment.portfolios YOUR_HA_USER_ID my-portfolio.json
 ```
 
-Open the file through **Import portfolio**. Verify your holdings and dates before relying on the copy. A build signed with a different key may require export, uninstall, reinstall and import.
+Open the file through **Import JSON**. Verify your holdings and dates before relying on the copy. A build signed with a different key may require export, uninstall, reinstall and import.
 
 ### Connectivity
 

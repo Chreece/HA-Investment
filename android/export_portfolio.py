@@ -11,13 +11,19 @@ def select_portfolio(source, user_id):
     if not isinstance(users, dict) or user_id not in users:
         raise ValueError("No matching Home Assistant user in this file")
     user = users[user_id]
-    return {"format": "investments.android.v1", "portfolio": {
+    portfolio = {
         key: user[key] for key in (
             "base_currency", "holdings", "category_expenses", "holding_providers", "language",
             "privacy_controls_enabled", "incognito", "incognito_reveal_seconds",
             "indication_preferences"
         ) if key in user
-    }}
+    }
+    if "indication_preferences" in portfolio:
+        portfolio["indication_preferences"] = {
+            k: v for k, v in portfolio["indication_preferences"].items()
+            if k not in {"mode", "ai_task_entity_id", "ai_agent_id", "existing_cash"}
+        }
+    return {"format": "investments.android.v1", "portfolio": portfolio}
 
 
 if __name__ == "__main__":

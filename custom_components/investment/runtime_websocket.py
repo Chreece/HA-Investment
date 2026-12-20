@@ -220,6 +220,9 @@ async def ws_indication_status(hass: HomeAssistant, connection, msg: dict[str, A
 
 def async_register_commands(hass: HomeAssistant) -> None:
     """Register base commands plus the extended analysis commands."""
+    websocket_api.async_register_command(hass, base.ws_portfolio_export)
+    websocket_api.async_register_command(hass, base.ws_portfolio_import)
+    websocket_api.async_register_command(hass, base.ws_portfolio_apply)
     websocket_api.async_register_command(hass, base.ws_get_portfolio)
     websocket_api.async_register_command(hass, base.ws_search)
     websocket_api.async_register_command(hass, base.ws_fx_rate)

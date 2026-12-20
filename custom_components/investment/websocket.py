@@ -9,6 +9,9 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
+from homeassistant.util import dt as dt_util
+
+from . import portfolio_transfer as transfer
 from .const import (
     DEFAULT_INCOGNITO_REVEAL_SECONDS,
     DEFAULT_UI_LANGUAGE,
@@ -550,8 +553,58 @@ async def ws_indication(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         connection.send_error(msg["id"], "indication_error", str(err))
 
 
+@websocket_api.websocket_command({vol.Required("type"): "investment/portfolio_export"})
+@websocket_api.async_response
+async def ws_portfolio_export(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    try:
+        user = await _manager(hass).store.async_user(_user_id(connection))
+        text = await hass.async_add_executor_job(transfer.export_text, user)
+        connection.send_result(msg["id"], {"text": text})
+    except transfer.TransferError as err:
+        connection.send_error(msg["id"], "transfer_error", str(err))
+    except Exception:
+        connection.send_error(msg["id"], "transfer_error", "export_failed")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "investment/portfolio_import",
+    vol.Required("part"): vol.All(str, vol.Length(min=1, max=transfer.CHUNK)),
+    vol.Required("final"): bool,
+    vol.Optional("token"): vol.All(str, vol.Length(min=32, max=32)),
+})
+@websocket_api.async_response
+async def ws_portfolio_import(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Stage an upload and return counts for review. Never persist in this step."""
+    try:
+        preview = await transfer.upload(hass, _user_id(connection), msg, dt_util.now())
+        connection.send_result(msg["id"], preview)
+    except transfer.TransferError as err:
+        connection.send_error(msg["id"], "transfer_error", str(err))
+    except Exception:
+        connection.send_error(msg["id"], "transfer_error", "invalid")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "investment/portfolio_apply",
+    vol.Required("token"): vol.All(str, vol.Length(min=32, max=32)),
+    vol.Required("confirm"): bool,
+})
+@websocket_api.async_response
+async def ws_portfolio_apply(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    try:
+        applied = await transfer.finish(hass, _user_id(connection), msg["token"], msg["confirm"])
+        connection.send_result(msg["id"], {"applied": applied})
+    except transfer.TransferError as err:
+        connection.send_error(msg["id"], "transfer_error", str(err))
+    except Exception:
+        connection.send_error(msg["id"], "transfer_error", "save_failed")
+
+
 def async_register_commands(hass: HomeAssistant) -> None:
     """Register commands once for the integration domain."""
+    websocket_api.async_register_command(hass, ws_portfolio_export)
+    websocket_api.async_register_command(hass, ws_portfolio_import)
+    websocket_api.async_register_command(hass, ws_portfolio_apply)
     websocket_api.async_register_command(hass, ws_get_portfolio)
     websocket_api.async_register_command(hass, ws_search)
     websocket_api.async_register_command(hass, ws_fx_rate)

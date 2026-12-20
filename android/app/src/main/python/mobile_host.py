@@ -173,6 +173,8 @@ class Host:
         try:
             cmd = msg["type"]
             handler = self.commands[cmd]
+            if cmd == "investment/portfolio_apply" and msg.get("confirm") and self.tasks:
+                return {"error": "busy"}
             if cmd == "investment/set_preferences":
                 if {"developer_indicator_unlocked", "exposed_entities"} & msg.keys() or msg.get("remote_privacy"):
                     raise ValueError("Unsupported device preference")

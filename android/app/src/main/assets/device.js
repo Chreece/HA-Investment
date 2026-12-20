@@ -6,31 +6,22 @@ const labels = {
         incomplete:"Some quotes are unavailable. Portfolio totals are hidden until prices return.",
         title:"Investments", start:"Add your first investment", intro:"Search by name or ticker, then enter your purchase and fees.",
         placeholder:"Name or ticker", indications:"Indications", detail:"Explore a budget using historical prices and your risk limits.",
-        local:"Portfolio stored on this device", auto:"Device language", backup:"Portfolio backup", save:"Export", load:"Import portfolio",
-        notice:"Export saves an unencrypted JSON file. Keep it private. Import accepts a single portfolio on an empty device.",
-        saved:"Backup saved", restored:"Portfolio imported", offline:"Offline · Market data is unavailable",
-        importPrompt:"Import one portfolio into this empty app? Its preferences will replace this device’s settings.",
-        exportPrompt:"Save a readable copy of your transactions and settings? Choose a private location."
+        local:"Portfolio stored on this device", auto:"Device language", load:"Import portfolio",
+        offline:"Offline · Market data is unavailable"
     },
     de: {
         incomplete:"Einige Kurse fehlen. Die Gesamtsumme erscheint, sobald alle Kurse verfügbar sind.",
         title:"Investments", start:"Erste Anlage hinzufügen", intro:"Suche nach Name oder Kürzel und trage Kaufpreis und Gebühren ein.",
         placeholder:"Name oder Kürzel", indications:"Indikationen", detail:"Budget mit historischen Kursen und deinen Risikogrenzen analysieren.",
-        local:"Portfolio auf diesem Gerät gespeichert", auto:"Gerätesprache", backup:"Portfolio sichern", save:"Exportieren", load:"Portfolio importieren",
-        notice:"Die JSON-Datei ist unverschlüsselt. Bewahre sie sicher auf. Der Import ist nur bei leerem Portfolio möglich.",
-        saved:"Sicherung gespeichert", restored:"Portfolio importiert", offline:"Offline · Marktdaten nicht verfügbar",
-        importPrompt:"Ein Portfolio importieren? Die Einstellungen auf diesem Gerät werden überschrieben.",
-        exportPrompt:"Eine lesbare Kopie deiner Transaktionen und Einstellungen speichern? Wähle einen privaten Speicherort."
+        local:"Portfolio auf diesem Gerät gespeichert", auto:"Gerätesprache", load:"Portfolio importieren",
+        offline:"Offline · Marktdaten nicht verfügbar"
     },
     el: {
         incomplete:"Λείπουν τιμές. Το σύνολο θα εμφανιστεί μόλις ενημερωθούν όλες οι τιμές.",
         title:"Επενδύσεις", start:"Πρόσθεσε την πρώτη επένδυση", intro:"Αναζήτησε όνομα ή σύμβολο και συμπλήρωσε την αγορά και τις χρεώσεις.",
         placeholder:"Όνομα ή σύμβολο", indications:"Ενδείξεις", detail:"Δες πώς κατανέμεται ένα ποσό με βάση τις ιστορικές τιμές και τα όρια κινδύνου σου.",
-        local:"Το χαρτοφυλάκιο παραμένει στη συσκευή", auto:"Γλώσσα συσκευής", backup:"Αντίγραφο ασφαλείας", save:"Εξαγωγή", load:"Εισαγωγή χαρτοφυλακίου",
-        notice:"Το αρχείο JSON δεν είναι κρυπτογραφημένο. Φύλαξέ το σε ασφαλές σημείο. Η εισαγωγή απαιτεί άδειο χαρτοφυλάκιο.",
-        saved:"Το αντίγραφο αποθηκεύτηκε", restored:"Η εισαγωγή ολοκληρώθηκε", offline:"Χωρίς σύνδεση · Δεν υπάρχουν νέες τιμές",
-        importPrompt:"Να εισαχθεί ένα χαρτοφυλάκιο και να αντικατασταθούν οι ρυθμίσεις της συσκευής;",
-        exportPrompt:"Το αρχείο θα περιέχει τις συναλλαγές και τις ρυθμίσεις σου σε αναγνώσιμη μορφή. Συνέχεια;"
+        local:"Το χαρτοφυλάκιο παραμένει στη συσκευή", auto:"Γλώσσα συσκευής", load:"Εισαγωγή χαρτοφυλακίου",
+        offline:"Χωρίς σύνδεση · Δεν υπάρχουν νέες τιμές"
     }
 };
 
@@ -106,35 +97,13 @@ function decorate(panel, request) {
     q('[name="indication_mode"]')?.closest("label")?.remove();
     q(".source-update-settings")?.remove();
     if (q("#ui-language")) q("#ui-language").options[0].textContent = copy.auto;
-    q(".automation-entities")?.replaceWith(backupSection(copy,canImport));
-    for (const button of root.querySelectorAll("[data-file]")) {
-        button.onclick = async () => {
-            const importing = button.dataset.file === "import";
-            if (!confirm(importing ? copy.importPrompt : copy.exportPrompt)) return;
-            try {
-                if (!await request({type:"device/"+button.dataset.file})) return;
-                if (importing) {
-                    panel._indicationPreferencesLoaded = false;
-                    panel._settings = false;
-                    panel._searchCurrency = null;
-                    panel._search = "";
-                    panel._results = [];
-                    panel._dashboardHistory = null;
-                    await panel.bootstrapPortfolio();
-                }
-                alert(importing ? copy.restored : copy.saved);
-            } catch (error) { alert(error.message); }
-        };
-    }
-}
-
-function backupSection(copy, empty) {
-    const section = document.createElement("section");
-    section.className = "backup";
-    section.innerHTML = `<strong>${copy.backup}</strong><small>${copy.notice}</small>
-        <div><button class="secondary-btn" data-file="export">${copy.save}</button>
-        ${empty ? '<button class="secondary-btn" data-file="import">'+copy.load+'</button>' : ''}</div>`;
-    return section;
+    q(".automation-entities")?.remove();
+    const shortcut=q(".phone-import");
+    if(shortcut)shortcut.onclick=()=>{
+        panel._settings=true;
+        panel.render();
+        panel.runTransfer("import");
+    };
 }
 
 function back(panel, request) {
@@ -162,6 +131,7 @@ export async function start(port, country) {
         });
     }
     const panel = document.createElement("investment-panel-"+revision.split("-").pop());
+    panel._deviceTransfer = action => request({type:"device/"+action});
     port.onmessage = event => {
         const [id, value] = JSON.parse(event.data);
         if (id === 0) {

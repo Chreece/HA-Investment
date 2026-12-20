@@ -60,7 +60,7 @@ async def call(host, cmd, **fields):
 def test_portfolio_ledger_and_restore(tmp_path):
     async def workflow():
         host = await device(tmp_path / "source")
-        assert len(host.commands) == 15
+        assert {"investment/portfolio_export", "investment/portfolio_import", "investment/portfolio_apply"} <= host.commands.keys()
         initial = await call(host, "get_portfolio", bootstrap=True)
         assert not initial["holdings"] and initial["developer_indicator_unlocked"]
         assert not initial["indication_disclaimer_version"]
@@ -76,9 +76,12 @@ def test_portfolio_ledger_and_restore(tmp_path):
         assert p["language"] == "el" and p["incognito"]
         assert p["holdings"][0]["quantity"] == 2
         archive = await transfer.export(host)
-        assert "error" in json.loads(await transfer.load(host, archive))
+        assert not json.loads(await transfer.load(host, archive))["result"]["changed"]
         fresh = await device(tmp_path / "fresh")
-        assert json.loads(await transfer.load(fresh, archive)) == {"result": True}
+        preview = json.loads(await transfer.load(fresh, archive))["result"]
+        assert preview["added"] == 2 and preview["holdings"] == 1
+        assert not (await call(fresh, "get_portfolio", bootstrap=True))["holdings"]
+        await call(fresh, "portfolio_apply", token=preview["token"], confirm=True)
         restored = await call(await device(tmp_path / "fresh"), "get_portfolio", bootstrap=True)
         assert restored["holdings"] == p["holdings"]
         ha = {"key": "investment.portfolios", "version": 1,
@@ -87,7 +90,8 @@ def test_portfolio_ledger_and_restore(tmp_path):
         ha["data"]["users"]["two"] = {}
         assert "error" in json.loads(await transfer.load(another, encode(ha)))
         del ha["data"]["users"]["two"]
-        assert "result" in json.loads(await transfer.load(another, encode(ha)))
+        preview = json.loads(await transfer.load(another, encode(ha)))["result"]
+        await call(another, "portfolio_apply", token=preview["token"], confirm=True)
         assert "cannot be deleted" in (await request(another, "remove", holding_id=holding["id"]))["error"]
         assert (await call(another, "get_portfolio", bootstrap=True))["holdings"] == p["holdings"]
     asyncio.run(workflow())
@@ -165,3 +169,40 @@ def test_multi_user_extraction_excludes_other_people_and_consent():
     assert exported["portfolio"] == {"holdings": [], "language": "de"}
     with pytest.raises(ValueError):
         helper["select_portfolio"](original, "unknown")
+
+
+def test_websocket_and_android_file_round_trip(tmp_path):
+    async def workflow():
+        ha = await device(tmp_path / "ha")
+        android = await device(tmp_path / "android")
+        await call(ha, "set_preferences", holding_providers=[{"id": "bank", "name": "Τράπεζα"}])
+        result = await call(ha, "add", asset=ASSET, quantity=10, average_buy_price=100,
+                            holding_provider_id="bank", transaction_note="Δοκιμή", transaction_costs={"bank": 2},
+                            transaction_date="2025-01-03", shared_allocations=[{"participant": "A", "quantity": 2}])
+        hid = result["holding"]["id"]
+        text = (await call(ha, "portfolio_export"))["text"]
+        assert "developer_indicator_unlocked" not in text and "ai_task_entity_id" not in text
+        assert "exposed_entities" not in text and "disclaimer" not in text and '"device"' not in text
+        preview = json.loads(await transfer.load(android, text))["result"]
+        assert preview["added"] == preview["providers"] == 1
+        await call(android, "portfolio_apply", token=preview["token"], confirm=True)
+        await call(android, "sell", holding_id=hid, quantity=3, sell_price=125, transaction_date="2025-01-04")
+        backup = await transfer.export(android)
+        async def send():
+            pending = await call(ha, "portfolio_import", part=backup[:40], final=False)
+            return await call(ha, "portfolio_import", part=backup[40:], final=True, token=pending["token"])
+        event = await send()
+        assert event["skipped"] == event["added"] == 1 and not event["fresh"]
+        await call(ha, "portfolio_apply", token=event["token"], confirm=False)
+        assert not (await request(ha, "portfolio_apply", token=event["token"], confirm=True)).get("result")
+        assert (await call(ha, "get_portfolio", bootstrap=True))["holdings"][0]["quantity"] == 8
+        await call(ha, "portfolio_apply", token=(await send())["token"], confirm=True)
+        assert not (await send())["changed"]
+        reloaded = await device(tmp_path / "ha")
+        holding = (await call(reloaded, "get_portfolio", bootstrap=True))["holdings"][0]
+        assert holding["quantity"] == 5 and holding["shared_quantity"] == 2
+        assert len(holding["transactions"]) == 2
+        assert holding["transactions"][0]["cost_total"] == 2
+        assert holding["transactions"][0]["note"] == "Δοκιμή"
+        assert not json.loads(await transfer.load(android, (await call(reloaded, "portfolio_export"))["text"]))["result"]["changed"]
+    asyncio.run(workflow())
