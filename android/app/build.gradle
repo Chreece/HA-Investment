@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'gr.hass.investments'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'gr.hass.investments'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    sourceSets.main.assets.srcDir 'build/mobile/assets'
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        pip {
+            install 'voluptuous==0.15.2'
+            install 'tzdata==2026.1'
+        }
+    }
+    sourceSets.main.srcDir 'build/mobile/python'
+}
+
+def bundleEngine = tasks.register('bundleEngine', Exec) {
+    inputs.dir('../../custom_components/investment')
+    inputs.file('../prepare.py')
+    outputs.dir('build/mobile')
+    commandLine 'python3', '../prepare.py'
+}
+tasks.configureEach {
+    if (name == 'preBuild' || name.matches('^(merge|generate).*(PythonSources|PythonAssets|Assets)$')) {
+        dependsOn bundleEngine
+    }
+}

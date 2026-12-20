@@ -1,0 +1,23 @@
+:root {
+    color-scheme: dark;
+    --primary-background-color: #0c1822;
+    --secondary-background-color: #10212e;
+    --card-background-color: #152938;
+    --primary-text-color: #f0f7fa;
+    --secondary-text-color: #aec1cf;
+    --divider-color: #304655;
+    --primary-color: #65e0b8;
+    --success-color: #6de5b6;
+    --warning-color: #ffd18b;
+    --error-color: #ff958e;
+    --text-primary-color: #08251d;
+    --ha-card-box-shadow: none;
+    color: var(--primary-text-color);
+    font: 16px system-ui, sans-serif;
+    background: var(--primary-background-color);
+    -webkit-tap-highlight-color: transparent;
+}
+body {margin:0}
+#startup {height:95vh;display:grid;place-content:center;justify-items:center;gap:20px;font-size:24px;padding:0 28px}
+.mark {width:52px;height:52px;border:10px solid #65e0b8;border-right-color:#83b7ff;border-radius:50%;transform:rotate(-30deg)}
+#network {text-align:center;color:#ffda99;background:#3a3125;padding:10px;font-size:14px}

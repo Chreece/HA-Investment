@@ -1,0 +1,9 @@
+<resources>
+    <style name="InvestmentsTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0C1822</item>
+        <item name="android:statusBarColor">#0C1822</item>
+        <item name="android:navigationBarColor">#0C1822</item>
+        <item name="android:colorAccent">#65E0B8</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
