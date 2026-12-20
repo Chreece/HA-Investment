@@ -4,7 +4,7 @@ from __future__ import annotations
 DOMAIN = "investment"
 NAME = "HA Investment"
 VERSION = "2026.12.9"
-PANEL_ASSET_REVISION = "2026.12.9-lifetime-history"
+PANEL_ASSET_REVISION = "2026.12.9-portfolio-transfer"
 PANEL_URL = "investment"
 PANEL_NAME = "investment-panel"
 PANEL_TITLE = "Investments"
